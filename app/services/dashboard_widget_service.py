@@ -122,6 +122,15 @@ CORE_WIDGET_SPECS: tuple[CoreWidgetSpec, ...] = (
         default_span="half",
         permissions=("item:read",),
     ),
+    CoreWidgetSpec(
+        id="project_tasks",
+        name_key="dashboard.widgets.project_tasks.name",
+        description_key="dashboard.widgets.project_tasks.desc",
+        icon="check-square",
+        default_visible=True,
+        default_span="half",
+        permissions=("item:read",),
+    ),
 )
 
 CORE_WIDGETS_BY_ID: dict[str, CoreWidgetSpec] = {w.id: w for w in CORE_WIDGETS_BY_ID_LIST} if False else {w.id: w for w in CORE_WIDGET_SPECS}
@@ -628,12 +637,14 @@ class DashboardWidgetLoaderService:
                 {"id": "kpi_telemetry", "visible": True, "span": "full"},
                 {"id": "restock_alerts", "visible": False, "span": "half"},
                 {"id": "pinned_tools", "visible": False, "span": "half"},
+                {"id": "project_tasks", "visible": False, "span": "half"},
             ]
         else:
             entries = [
                 {"id": "quick_actions", "visible": True, "span": "full", "config": dict(default_qa_cfg)},
                 {"id": "restock_alerts", "visible": True, "span": "half"},
                 {"id": "recent_stock", "visible": True, "span": "half"},
+                {"id": "project_tasks", "visible": True, "span": "half"},
                 {"id": "kpi_telemetry", "visible": True, "span": "full"},
                 {"id": "quick_capture", "visible": False, "span": "half"},
                 {"id": "pinned_tools", "visible": False, "span": "half"},

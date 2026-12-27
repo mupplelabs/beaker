@@ -5659,6 +5659,8 @@ async def save_notification_settings_form(
     on_low_stock: str | None = Form(default=None),
     on_overdue_lending: str | None = Form(default=None),
     on_ams_unknown_spool: str | None = Form(default=None),
+    on_project_task_created: str | None = Form(default=None),
+    on_project_task_overdue: str | None = Form(default=None),
     lending_default_due_days: int | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
@@ -5681,6 +5683,8 @@ async def save_notification_settings_form(
         on_low_stock=(on_low_stock == "true"),
         on_overdue_lending=(on_overdue_lending == "true"),
         on_ams_unknown_spool=(on_ams_unknown_spool == "true"),
+        on_project_task_created=(on_project_task_created == "true"),
+        on_project_task_overdue=(on_project_task_overdue == "true"),
         lending_default_due_days=lending_default_due_days,
         user_id=current_user.id,
     )
@@ -5727,6 +5731,8 @@ async def test_notification_webhook(
         on_low_stock=stored.on_low_stock,
         on_overdue_lending=stored.on_overdue_lending,
         on_ams_unknown_spool=stored.on_ams_unknown_spool,
+        on_project_task_created=stored.on_project_task_created,
+        on_project_task_overdue=stored.on_project_task_overdue,
     )
     ok, detail = await NotificationService.send_webhook(
         "BEAKER Test Notification",
@@ -5785,6 +5791,8 @@ async def test_notification_email(
         on_low_stock=stored.on_low_stock,
         on_overdue_lending=stored.on_overdue_lending,
         on_ams_unknown_spool=stored.on_ams_unknown_spool,
+        on_project_task_created=stored.on_project_task_created,
+        on_project_task_overdue=stored.on_project_task_overdue,
     )
     target = (test_email_to or "").strip() or (getattr(current_user.user, "email", None) or "")
     ok, detail = await NotificationService.send_email(

@@ -217,6 +217,8 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "notifications.on_low_stock",
         "notifications.on_overdue_lending",
         "notifications.on_ams_unknown_spool",
+        "notifications.on_project_task_created",
+        "notifications.on_project_task_overdue",
         "lending.default_due_days",
     }
 )
@@ -463,6 +465,8 @@ class EffectiveNotificationConfig:
     on_low_stock: bool
     on_overdue_lending: bool
     on_ams_unknown_spool: bool
+    on_project_task_created: bool = False
+    on_project_task_overdue: bool = False
     lending_default_due_days: int = 14
 
     @property
@@ -2192,6 +2196,16 @@ class SettingsService:
             if "notifications.on_ams_unknown_spool" in rows
             else False
         )
+        on_project_task_created = (
+            cls._coerce_bool(rows["notifications.on_project_task_created"].value_json, False)
+            if "notifications.on_project_task_created" in rows
+            else False
+        )
+        on_project_task_overdue = (
+            cls._coerce_bool(rows["notifications.on_project_task_overdue"].value_json, False)
+            if "notifications.on_project_task_overdue" in rows
+            else False
+        )
         raw_due_days = (
             rows["lending.default_due_days"].value_json
             if "lending.default_due_days" in rows
@@ -2221,6 +2235,8 @@ class SettingsService:
             on_low_stock=on_low_stock,
             on_overdue_lending=on_overdue_lending,
             on_ams_unknown_spool=on_ams_unknown_spool,
+            on_project_task_created=on_project_task_created,
+            on_project_task_overdue=on_project_task_overdue,
             lending_default_due_days=lending_default_due_days,
         )
 
@@ -2245,6 +2261,8 @@ class SettingsService:
         on_low_stock: bool = False,
         on_overdue_lending: bool = False,
         on_ams_unknown_spool: bool = False,
+        on_project_task_created: bool = False,
+        on_project_task_overdue: bool = False,
         lending_default_due_days: int | None = None,
         user_id: int | None = None,
     ) -> EffectiveNotificationConfig:
@@ -2271,6 +2289,8 @@ class SettingsService:
             "notifications.on_low_stock": bool(on_low_stock),
             "notifications.on_overdue_lending": bool(on_overdue_lending),
             "notifications.on_ams_unknown_spool": bool(on_ams_unknown_spool),
+            "notifications.on_project_task_created": bool(on_project_task_created),
+            "notifications.on_project_task_overdue": bool(on_project_task_overdue),
         }
         if lending_default_due_days is not None:
             try:

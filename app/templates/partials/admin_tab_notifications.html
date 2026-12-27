@@ -345,6 +345,44 @@
 
   <div class="settings-row">
     <div class="settings-row-info">
+      <label for="notif-on-task-created" class="settings-row-title">{{ t("admin.notifications_on_project_task_created_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_on_project_task_created_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <label class="toggle-switch">
+        <input
+          type="checkbox"
+          id="notif-on-task-created"
+          name="on_project_task_created"
+          value="true"
+          {% if notifications_cfg.on_project_task_created %}checked{% endif %}
+        >
+        <span class="toggle-slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-on-task-overdue" class="settings-row-title">{{ t("admin.notifications_on_project_task_overdue_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_on_project_task_overdue_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <label class="toggle-switch">
+        <input
+          type="checkbox"
+          id="notif-on-task-overdue"
+          name="on_project_task_overdue"
+          value="true"
+          {% if notifications_cfg.on_project_task_overdue %}checked{% endif %}
+        >
+        <span class="toggle-slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
       <label for="lending-default-due-days" class="settings-row-title">{{ t("admin.lending_default_due_days_label") }}</label>
       <p class="settings-row-desc">{{ t("admin.lending_default_due_days_desc") }}</p>
     </div>

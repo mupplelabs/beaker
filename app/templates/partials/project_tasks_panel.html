@@ -1,0 +1,471 @@
+{% set allow_edit_proj = can_edit_project if can_edit_project is defined else can('project:use') %}
+{% set current_view = task_view_mode if task_view_mode is defined else "list" %}
+{% set total_t = task_total_count | default(0) %}
+{% set done_t = task_done_count | default(0) %}
+{% set pct_t = ((done_t * 100) // total_t) if total_t > 0 else 0 %}
+
+<div
+  id="project-tasks-panel-root"
+  class="project-card"
+  x-data="{
+    taskView: '{{ current_view }}',
+    filterStatus: 'all',
+    filterMilestone: '',
+    editingTaskId: null,
+    showCreateForm: false,
+    prefillBomId: '',
+    prefillTitle: '',
+    dragTaskId: null,
+    matchesFilter(status, milestone) {
+      if (this.filterStatus === 'open' && status === 'done') return false;
+      if (this.filterStatus === 'done' && status !== 'done') return false;
+      if (this.filterMilestone && milestone !== this.filterMilestone) return false;
+      return true;
+    },
+    moveTask(taskId, targetStatus) {
+      const url = '/projects/{{ project.id }}/tasks/' + taskId + '/toggle';
+      if (window.htmx) {
+        window.htmx.ajax('POST', url, {
+          target: '#project-tasks-panel-root',
+          swap: 'outerHTML',
+          values: {
+            target_status: targetStatus,
+            view_mode: this.taskView,
+          },
+        });
+        return;
+      }
+      const form = document.getElementById('beaker-kanban-move-form');
+      if (!form) return;
+      form.action = url;
+      form.querySelector('input[name=target_status]').value = targetStatus;
+      form.querySelector('input[name=view_mode]').value = this.taskView;
+      form.submit();
+    }
+  }"
+  @beaker-prefill-bom-task.window="
+    showCreateForm = true;
+    prefillBomId = String($event.detail.bomId || '');
+    prefillTitle = $event.detail.itemName ? ('{{ t("projects.tasks_bom_default_prefix") }} ' + $event.detail.itemName) : '';
+    $nextTick(() => {
+      const el = document.getElementById('project-task-title-input');
+      if (el) el.focus();
+    });
+  "
+>
+  <div class="project-card-header" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;">
+    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+      <h2 class="project-card-title" style="margin: 0;">
+        {{ t("projects.tasks_heading") }}
+        <span class="project-tab-counter mono">{{ done_t }}/{{ total_t }}</span>
+      </h2>
+      {% if total_t > 0 %}
+        <div style="display: flex; align-items: center; gap: 6px; min-width: 120px;">
+          <div style="flex: 1; height: 6px; background: var(--bg-elevated); border-radius: 999px; overflow: hidden; border: 1px solid var(--border-subtle);">
+            <div style="height: 100%; background: var(--cyan); width: {{ pct_t }}%;"></div>
+          </div>
+          <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">{{ pct_t }}%</span>
+        </div>
+      {% endif %}
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+      <select
+        x-model="filterStatus"
+        aria-label="{{ t('projects.tasks_filter_status') }}"
+        class="form-control"
+        style="width: auto; min-height: 34px; padding: 4px 8px; font-size: 0.8125rem;"
+      >
+        <option value="all">{{ t("projects.tasks_filter_all") }}</option>
+        <option value="open">{{ t("projects.tasks_filter_open") }}</option>
+        <option value="done">{{ t("projects.tasks_filter_done") }}</option>
+      </select>
+
+      {% if task_milestones %}
+        <select
+          x-model="filterMilestone"
+          aria-label="{{ t('projects.tasks_milestone_label') }}"
+          class="form-control"
+          style="width: auto; min-height: 34px; padding: 4px 8px; font-size: 0.8125rem;"
+        >
+          <option value="">{{ t("projects.tasks_all_milestones") }}</option>
+          {% for ms in task_milestones %}
+            <option value="{{ ms }}">{{ ms }}</option>
+          {% endfor %}
+        </select>
+      {% endif %}
+
+      <div role="group" aria-label="{{ t('projects.tasks_view_toggle') }}" style="display: inline-flex; border: 1px solid var(--border-subtle); border-radius: 6px; overflow: hidden;">
+        <button
+          type="button"
+          class="btn"
+          style="border: 0; border-radius: 0; min-height: 34px; padding: 4px 10px; font-size: 0.8125rem;"
+          :style="taskView === 'list' ? 'background: var(--cyan); color: var(--bg-canvas); font-weight: 600;' : 'background: transparent;'"
+          @click="taskView = 'list'"
+        >
+          {{ icon("list", size=14) }} <span>{{ t("projects.tasks_view_list") }}</span>
+        </button>
+        <button
+          type="button"
+          class="btn"
+          style="border: 0; border-left: 1px solid var(--border-subtle); border-radius: 0; min-height: 34px; padding: 4px 10px; font-size: 0.8125rem;"
+          :style="taskView === 'kanban' ? 'background: var(--cyan); color: var(--bg-canvas); font-weight: 600;' : 'background: transparent;'"
+          @click="taskView = 'kanban'"
+        >
+          {{ icon("layout-grid", size=14) }} <span>{{ t("projects.tasks_view_kanban") }}</span>
+        </button>
+      </div>
+
+      {% if allow_edit_proj %}
+        <button
+          type="button"
+          class="btn btn-primary"
+          style="min-height: 34px; padding: 4px 12px; font-size: 0.8125rem;"
+          @click="showCreateForm = !showCreateForm; if (showCreateForm) { $nextTick(() => { const el = document.getElementById('project-task-title-input'); if (el) el.focus(); }); }"
+          :aria-expanded="showCreateForm.toString()"
+        >
+          {{ icon("plus", size=14) }} <span>{{ t("projects.tasks_add_btn") }}</span>
+        </button>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if allow_edit_proj %}
+    <form
+      x-show="showCreateForm"
+      x-cloak
+      action="/projects/{{ project.id }}/tasks"
+      method="POST"
+      hx-post="/projects/{{ project.id }}/tasks"
+      hx-target="#project-tasks-panel-root"
+      hx-swap="outerHTML"
+      style="padding: 12px 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); display: grid; gap: 8px;"
+    >
+      <input type="hidden" name="view_mode" :value="taskView">
+      <div style="display: grid; grid-template-columns: minmax(200px, 2fr) repeat(auto-fit, minmax(130px, 1fr)) auto; gap: 8px; align-items: end;">
+        <div>
+          <label for="project-task-title-input" class="visually-hidden">{{ t("projects.tasks_title_placeholder") }}</label>
+          <input
+            id="project-task-title-input"
+            type="text"
+            name="title"
+            x-model="prefillTitle"
+            placeholder="{{ t('projects.tasks_title_placeholder') }}"
+            maxlength="200"
+            required
+            class="form-control"
+          >
+        </div>
+        <div>
+          <label for="project-task-priority" class="visually-hidden">{{ t("projects.tasks_priority_label") }}</label>
+          <select id="project-task-priority" name="priority" class="form-control">
+            <option value="medium">{{ t("projects.tasks_priority_medium") }}</option>
+            <option value="high">{{ t("projects.tasks_priority_high") }}</option>
+            <option value="low">{{ t("projects.tasks_priority_low") }}</option>
+          </select>
+        </div>
+        <div>
+          <label for="project-task-milestone" class="visually-hidden">{{ t("projects.tasks_milestone_label") }}</label>
+          <input
+            id="project-task-milestone"
+            type="text"
+            name="milestone"
+            list="project-task-milestones-list"
+            placeholder="{{ t('projects.tasks_milestone_placeholder') }}"
+            maxlength="120"
+            class="form-control"
+          >
+          <datalist id="project-task-milestones-list">
+            {% for ms in task_milestones %}
+              <option value="{{ ms }}">
+            {% endfor %}
+          </datalist>
+        </div>
+        <div>
+          <label for="project-task-due" class="visually-hidden">{{ t("projects.tasks_due_label") }}</label>
+          <input id="project-task-due" type="date" name="due_date" class="form-control">
+        </div>
+        {% if task_assignee_options %}
+          <div>
+            <label for="project-task-assignee" class="visually-hidden">{{ t("projects.tasks_assignee_label") }}</label>
+            <select id="project-task-assignee" name="assignee_user_id" class="form-control">
+              <option value="">{{ t("projects.tasks_unassigned") }}</option>
+              {% for opt in task_assignee_options %}
+                <option value="{{ opt.id }}">{{ opt.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        {% endif %}
+        {% if task_bom_options %}
+          <div>
+            <label for="project-task-bom" class="visually-hidden">{{ t("projects.tasks_bom_label") }}</label>
+            <select id="project-task-bom" name="bom_item_id" x-model="prefillBomId" class="form-control">
+              <option value="">{{ t("projects.tasks_no_bom_link") }}</option>
+              {% for bo in task_bom_options %}
+                <option value="{{ bo.id }}">{{ bo.code }} · {{ bo.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        {% endif %}
+        <button type="submit" class="btn btn-primary" style="min-height: 38px;">
+          {{ icon("plus", size=15) }} <span>{{ t("projects.tasks_add_btn") }}</span>
+        </button>
+      </div>
+    </form>
+  {% endif %}
+
+  {# Hidden form used by Kanban drag-and-drop moves #}
+  <form
+    id="beaker-kanban-move-form"
+    method="POST"
+    hx-post="/projects/{{ project.id }}/tasks/0/toggle"
+    hx-target="#project-tasks-panel-root"
+    hx-swap="outerHTML"
+    style="display: none;"
+  >
+    <input type="hidden" name="target_status" value="">
+    <input type="hidden" name="view_mode" value="kanban">
+  </form>
+
+  {% if project_tasks %}
+    {# ---------------- LIST VIEW ---------------- #}
+    <div x-show="taskView === 'list'" style="padding: 8px 16px 16px;">
+      <div style="display: grid; gap: 6px;">
+        {% for task in project_tasks %}
+          {% set st_val = task.status.value if task.status.value is defined else task.status %}
+          {% set pr_val = task.priority.value if task.priority.value is defined else task.priority %}
+          {% set bom_ln = bom_items_by_id.get(task.bom_item_id) if task.bom_item_id else none %}
+          {% set assignee_label = task_assignee_names.get(task.assignee_user_id) if task.assignee_user_id else none %}
+          <div
+            data-task-id="{{ task.id }}"
+            data-task-status="{{ st_val }}"
+            x-show="matchesFilter('{{ st_val }}', '{{ (task.milestone or '') | e }}')"
+            style="border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px 12px; background: var(--bg-canvas);"
+          >
+            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+              <div style="display: flex; align-items: flex-start; gap: 10px; flex: 1; min-width: 220px;">
+                {% if allow_edit_proj %}
+                  <form
+                    action="/projects/{{ project.id }}/tasks/{{ task.id }}/toggle"
+                    method="POST"
+                    hx-post="/projects/{{ project.id }}/tasks/{{ task.id }}/toggle"
+                    hx-target="#project-tasks-panel-root"
+                    hx-swap="outerHTML"
+                    style="margin: 0;"
+                  >
+                    <input type="hidden" name="view_mode" :value="taskView">
+                    <button
+                      type="submit"
+                      class="btn btn-icon-compact"
+                      aria-label="{{ t('projects.tasks_toggle_aria') }}: {{ task.title }}"
+                      title="{{ t('projects.tasks_toggle_aria') }}"
+                      style="width: 28px; height: 28px; min-width: 28px; padding: 0; border-radius: 6px; {% if st_val == 'done' %}background: var(--cyan); color: var(--bg-canvas); border-color: var(--cyan);{% endif %}"
+                    >
+                      {% if st_val == 'done' %}{{ icon("check", size=14) }}{% endif %}
+                    </button>
+                  </form>
+                {% endif %}
+                <div style="min-width: 0; flex: 1;">
+                  <div style="font-weight: 600; font-size: 0.9rem; {% if st_val == 'done' %}text-decoration: line-through; color: var(--text-secondary);{% else %}color: var(--text-bright);{% endif %}">
+                    {{ task.title }}
+                  </div>
+                  {% if task.description %}
+                    <div style="font-size: 0.8125rem; color: var(--text-secondary); margin-top: 2px;">{{ task.description }}</div>
+                  {% endif %}
+                  <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; font-size: 0.75rem;">
+                    <span class="inv-status-inline {% if st_val == 'done' %}is-ok{% elif st_val == 'in_progress' %}is-info{% else %}is-warn{% endif %}">
+                      <span class="inv-status-dot" aria-hidden="true"></span>
+                      <span>{{ t("projects.tasks_status_" ~ st_val) }}</span>
+                    </span>
+                    <span class="mono" style="padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border-subtle); color: {% if pr_val == 'high' %}var(--danger, #ef4444){% elif pr_val == 'medium' %}var(--text-primary){% else %}var(--text-secondary){% endif %};">
+                      {{ t("projects.tasks_priority_" ~ pr_val) }}
+                    </span>
+                    {% if task.milestone %}
+                      <span class="mono" style="padding: 1px 6px; border-radius: 4px; background: var(--bg-elevated); color: var(--text-secondary);">
+                        {{ task.milestone }}
+                      </span>
+                    {% endif %}
+                    {% if bom_ln %}
+                      <a href="/items/{{ bom_ln.item.id }}" class="mono" style="padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border-subtle); color: var(--cyan); text-decoration: none;">
+                        {{ icon("cpu", size=11) }} {{ bom_ln.item.code or ('#' ~ bom_ln.item.id) }} · {{ bom_ln.item.name }}
+                      </a>
+                    {% endif %}
+                    {% if task.due_date %}
+                      {% set due_iso = task.due_date.strftime("%Y-%m-%d") %}
+                      {% set is_overdue = (today_iso is defined and st_val != 'done' and due_iso < today_iso) %}
+                      <span class="mono" style="color: {% if is_overdue %}var(--danger, #ef4444); font-weight: 600{% else %}var(--text-secondary){% endif %};">
+                        {{ icon("calendar", size=11) }} {{ due_iso }}
+                        {% if is_overdue %} · {{ t("projects.tasks_overdue_badge") }}{% endif %}
+                      </span>
+                    {% endif %}
+                    {% if assignee_label %}
+                      <span style="color: var(--text-secondary);">{{ icon("user", size=11) }} {{ assignee_label }}</span>
+                    {% endif %}
+                  </div>
+                </div>
+              </div>
+
+              {% if allow_edit_proj %}
+                <div style="display: flex; align-items: center; gap: 4px;">
+                  <button
+                    type="button"
+                    class="btn btn-icon-compact"
+                    aria-label="{{ t('projects.tasks_edit_btn') }}"
+                    title="{{ t('projects.tasks_edit_btn') }}"
+                    @click="editingTaskId = (editingTaskId === {{ task.id }} ? null : {{ task.id }})"
+                  >
+                    {{ icon("pencil", size=14) }}
+                  </button>
+                  <form
+                    action="/projects/{{ project.id }}/tasks/{{ task.id }}/delete"
+                    method="POST"
+                    hx-post="/projects/{{ project.id }}/tasks/{{ task.id }}/delete"
+                    hx-target="#project-tasks-panel-root"
+                    hx-swap="outerHTML"
+                    style="margin: 0;"
+                  >
+                    <input type="hidden" name="view_mode" :value="taskView">
+                    <button
+                      type="submit"
+                      class="btn btn-icon-compact"
+                      aria-label="{{ t('projects.tasks_delete_btn') }}: {{ task.title }}"
+                      title="{{ t('projects.tasks_delete_btn') }}"
+                    >
+                      {{ icon("trash", size=14) }}
+                    </button>
+                  </form>
+                </div>
+              {% endif %}
+            </div>
+
+            {% if allow_edit_proj %}
+              <form
+                x-show="editingTaskId === {{ task.id }}"
+                x-cloak
+                action="/projects/{{ project.id }}/tasks/{{ task.id }}/update"
+                method="POST"
+                hx-post="/projects/{{ project.id }}/tasks/{{ task.id }}/update"
+                hx-target="#project-tasks-panel-root"
+                hx-swap="outerHTML"
+                style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border-subtle); display: grid; gap: 8px;"
+              >
+                <input type="hidden" name="view_mode" :value="taskView">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;">
+                  <input type="text" name="title" value="{{ task.title }}" maxlength="200" required class="form-control">
+                  <select name="status" class="form-control">
+                    {% for st_opt in task_statuses %}
+                      <option value="{{ st_opt }}" {% if st_val == st_opt %}selected{% endif %}>{{ t("projects.tasks_status_" ~ st_opt) }}</option>
+                    {% endfor %}
+                  </select>
+                  <select name="priority" class="form-control">
+                    {% for pr_opt in task_priorities %}
+                      <option value="{{ pr_opt }}" {% if pr_val == pr_opt %}selected{% endif %}>{{ t("projects.tasks_priority_" ~ pr_opt) }}</option>
+                    {% endfor %}
+                  </select>
+                  <input type="text" name="milestone" value="{{ task.milestone or '' }}" placeholder="{{ t('projects.tasks_milestone_placeholder') }}" maxlength="120" class="form-control">
+                  <input type="date" name="due_date" value="{{ task.due_date.strftime('%Y-%m-%d') if task.due_date else '' }}" class="form-control">
+                  {% if task_assignee_options %}
+                    <select name="assignee_user_id" class="form-control">
+                      <option value="">{{ t("projects.tasks_unassigned") }}</option>
+                      {% for opt in task_assignee_options %}
+                        <option value="{{ opt.id }}" {% if task.assignee_user_id == opt.id %}selected{% endif %}>{{ opt.label }}</option>
+                      {% endfor %}
+                    </select>
+                  {% endif %}
+                  {% if task_bom_options %}
+                    <select name="bom_item_id" class="form-control">
+                      <option value="">{{ t("projects.tasks_no_bom_link") }}</option>
+                      {% for bo in task_bom_options %}
+                        <option value="{{ bo.id }}" {% if task.bom_item_id == bo.id %}selected{% endif %}>{{ bo.code }} · {{ bo.name }}</option>
+                      {% endfor %}
+                    </select>
+                  {% endif %}
+                </div>
+                <div style="display: flex; gap: 8px; align-items: center;">
+                  <input type="text" name="description" value="{{ task.description or '' }}" placeholder="{{ t('projects.tasks_desc_placeholder') }}" maxlength="2000" class="form-control" style="flex: 1;">
+                  <button type="submit" class="btn btn-primary">{{ t("projects.tasks_save_btn") }}</button>
+                </div>
+              </form>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    {# ---------------- KANBAN VIEW ---------------- #}
+    <div
+      x-show="taskView === 'kanban'"
+      x-cloak
+      style="padding: 12px 16px 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start;"
+    >
+      {% for col_status in task_statuses %}
+        {% set col_tasks = project_tasks | selectattr("status.value", "equalto", col_status) | list %}
+        <div
+          data-kanban-col="{{ col_status }}"
+          style="border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface); padding: 10px; min-height: 160px;"
+          @dragover.prevent
+          @drop.prevent="if (dragTaskId) { moveTask(dragTaskId, '{{ col_status }}'); dragTaskId = null; }"
+        >
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle);">
+            <span style="font-size: 0.8125rem; font-weight: 600; color: var(--text-bright);">{{ t("projects.tasks_status_" ~ col_status) }}</span>
+            <span class="project-tab-counter mono">{{ col_tasks | length }}</span>
+          </div>
+          <div style="display: grid; gap: 8px;">
+            {% for task in col_tasks %}
+              {% set pr_val = task.priority.value if task.priority.value is defined else task.priority %}
+              {% set bom_ln = bom_items_by_id.get(task.bom_item_id) if task.bom_item_id else none %}
+              {% set assignee_label = task_assignee_names.get(task.assignee_user_id) if task.assignee_user_id else none %}
+              <div
+                draggable="{{ 'true' if allow_edit_proj else 'false' }}"
+                @dragstart="dragTaskId = {{ task.id }}"
+                x-show="matchesFilter('{{ col_status }}', '{{ (task.milestone or '') | e }}')"
+                style="border: 1px solid var(--border-subtle); border-radius: 6px; padding: 8px 10px; background: var(--bg-canvas); display: grid; gap: 6px;"
+              >
+                <div style="font-weight: 600; font-size: 0.85rem; color: var(--text-bright); {% if col_status == 'done' %}text-decoration: line-through; color: var(--text-secondary);{% endif %}">
+                  {{ task.title }}
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 4px; font-size: 0.72rem;">
+                  <span class="mono" style="padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border-subtle);">{{ t("projects.tasks_priority_" ~ pr_val) }}</span>
+                  {% if task.milestone %}
+                    <span class="mono" style="padding: 1px 5px; border-radius: 4px; background: var(--bg-elevated); color: var(--text-secondary);">{{ task.milestone }}</span>
+                  {% endif %}
+                  {% if bom_ln %}
+                    <a href="/items/{{ bom_ln.item.id }}" class="mono" style="padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border-subtle); color: var(--cyan); text-decoration: none;">{{ bom_ln.item.code or ('#' ~ bom_ln.item.id) }}</a>
+                  {% endif %}
+                </div>
+                {% if task.due_date or assignee_label %}
+                  {% set due_iso = task.due_date.strftime("%Y-%m-%d") if task.due_date else "" %}
+                  {% set is_overdue = (today_iso is defined and col_status != 'done' and due_iso and due_iso < today_iso) %}
+                  <div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: {% if is_overdue %}var(--danger, #ef4444){% else %}var(--text-secondary){% endif %};">
+                    <span>{{ due_iso }}{% if is_overdue %} · {{ t("projects.tasks_overdue_badge") }}{% endif %}</span>
+                    <span>{{ assignee_label or "" }}</span>
+                  </div>
+                {% endif %}
+                {% if allow_edit_proj %}
+                  <div style="display: flex; gap: 4px; justify-content: flex-end; border-top: 1px solid var(--border-subtle); padding-top: 6px;">
+                    {% for target_st in task_statuses if target_st != col_status %}
+                      <button
+                        type="button"
+                        class="btn"
+                        style="min-height: 26px; padding: 2px 7px; font-size: 0.72rem;"
+                        @click="moveTask({{ task.id }}, '{{ target_st }}')"
+                      >
+                        {{ t("projects.tasks_status_" ~ target_st) }}
+                      </button>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="project-bom-empty">
+      <div style="color: var(--text-secondary); margin-bottom: 6px;">{{ icon("check-square", size=24) }}</div>
+      <h3 style="margin: 0 0 4px; font-size: 0.875rem; font-weight: 600; color: var(--text-bright);">{{ t("projects.tasks_empty_title") }}</h3>
+      <p style="margin: 0; font-size: 0.8125rem;">{{ t("projects.tasks_empty_body") if allow_edit_proj else t("projects.tasks_empty_body_readonly") }}</p>
+    </div>
+  {% endif %}
+</div>

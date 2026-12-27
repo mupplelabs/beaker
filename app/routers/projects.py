@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -10,7 +11,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Item, Project, ProjectAsset, ProjectCollaborator, ProjectStatus, Role, User
+from app.models import (
+    Item,
+    Project,
+    ProjectAsset,
+    ProjectCollaborator,
+    ProjectStatus,
+    ProjectTaskPriority,
+    ProjectTaskStatus,
+    Role,
+    User,
+)
 from app.routers.hardware import _render_trigger_result
 from app.routers.views import (
     _base_context,
@@ -56,12 +67,18 @@ _KNOWN_PROJECT_SAVED_CODES: frozenset[str] = frozenset(
         "note_added",
         "note_deleted",
         "bom_imported",
+        "task_created",
+        "task_updated",
+        "task_deleted",
     }
 )
 
 _KNOWN_PROJECT_ERROR_CODES: frozenset[str] = frozenset(
     {
         "empty_name",
+        "empty_task_title",
+        "task_not_found",
+        "bom_item_not_found",
         "item_not_found",
         "invalid_quantity",
         "user_not_found",
@@ -134,6 +151,88 @@ def _parse_status(raw: str) -> ProjectStatus | None:
         if st.value == norm:
             return st
     return None
+
+
+def _parse_due_date(raw: str | None) -> datetime | None:
+    clean = (raw or "").strip()
+    if not clean:
+        return None
+    try:
+        dt = datetime.fromisoformat(clean[:10])
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+async def _build_task_panel_context(
+    session: AsyncSession,
+    project: Project,
+    availability: object,
+    collaborators: list[object],
+    project_owner: User | None,
+) -> dict[str, object]:
+    pid = int(project.id or 0)
+    tasks = await ProjectService.list_tasks(session, pid)
+    assignee_options: list[dict[str, object]] = []
+    seen_uids: set[int] = set()
+    if project_owner is not None and project_owner.id is not None and project_owner.username != "guest":
+        assignee_options.append(
+            {
+                "id": int(project_owner.id),
+                "label": project_owner.display_name or project_owner.username,
+            }
+        )
+        seen_uids.add(int(project_owner.id))
+    for cv in collaborators:
+        u_obj = getattr(cv, "user", None)
+        if u_obj is not None and u_obj.id is not None and int(u_obj.id) not in seen_uids and u_obj.username != "guest":
+            assignee_options.append(
+                {
+                    "id": int(u_obj.id),
+                    "label": u_obj.display_name or u_obj.username,
+                }
+            )
+            seen_uids.add(int(u_obj.id))
+
+    assignee_names = {int(opt["id"]): str(opt["label"]) for opt in assignee_options}
+    bom_lines = getattr(availability, "lines", []) or []
+    bom_items_by_id: dict[int, object] = {}
+    bom_options: list[dict[str, object]] = []
+    for ln in bom_lines:
+        bom_obj = getattr(ln, "bom", None)
+        item_obj = getattr(ln, "item", None)
+        if bom_obj is not None and bom_obj.id is not None and item_obj is not None:
+            bom_items_by_id[int(bom_obj.id)] = ln
+            bom_options.append(
+                {
+                    "id": int(bom_obj.id),
+                    "code": item_obj.code or f"#{item_obj.id}",
+                    "name": item_obj.name,
+                    "status": getattr(ln, "status", "ok"),
+                }
+            )
+
+    milestones = sorted({t.milestone.strip() for t in tasks if t.milestone and t.milestone.strip()})
+    done_count = sum(1 for t in tasks if t.status == ProjectTaskStatus.DONE)
+    tasks_by_bom_id: dict[int, list[object]] = {}
+    for t in tasks:
+        if t.bom_item_id is not None:
+            tasks_by_bom_id.setdefault(int(t.bom_item_id), []).append(t)
+
+    return {
+        "project_tasks": tasks,
+        "task_done_count": done_count,
+        "task_total_count": len(tasks),
+        "task_assignee_options": assignee_options,
+        "task_assignee_names": assignee_names,
+        "task_bom_options": bom_options,
+        "bom_items_by_id": bom_items_by_id,
+        "tasks_by_bom_id": tasks_by_bom_id,
+        "task_milestones": milestones,
+        "task_statuses": [s.value for s in ProjectTaskStatus],
+        "task_priorities": [p.value for p in ProjectTaskPriority],
+        "today_iso": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+    }
 
 
 def _redirect(project_id: int | None = None, **params: object) -> RedirectResponse:
@@ -420,6 +519,13 @@ async def project_detail(
         else []
     )
     project_snapshots = await ProjectService.list_snapshots(session, project_id)
+    task_ctx = await _build_task_panel_context(
+        session,
+        project,
+        availability,
+        collaborators,
+        project_owner,
+    )
 
     ctx = await _base_context(
         request,
@@ -448,6 +554,7 @@ async def project_detail(
         project_pcb_analyses=project_pcb_analyses,
         attachable_pcb_analyses=attachable_pcb_analyses,
         project_snapshots=project_snapshots,
+        **task_ctx,
         proj_saved=saved,
         proj_saved_msg=_resolve_project_saved_message(saved, locale),
         proj_error=norm_error,
@@ -1243,6 +1350,210 @@ async def confirm_project_bom_import(
             headers={"HX-Redirect": str(redirect_resp.headers["location"])},
         )
     return redirect_resp
+
+
+async def _render_tasks_panel_response(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    project: Project,
+    *,
+    view_mode: str = "list",
+) -> HTMLResponse:
+    locale = await _resolve_view_locale(request, session, current_user)
+    pid = int(project.id or 0)
+    effective_role = await ProjectService.get_effective_project_role(session, project, current_user)
+    can_edit_this_project = (
+        effective_role in ("owner", "editor") and current_user.has_permission("project:use")
+    )
+    availability = await ProjectService.compute_availability(session, pid, locale=locale)
+    collaborators = await ProjectService.list_collaborators(session, pid)
+    project_owner = await session.get(User, project.owner_user_id)
+    task_ctx = await _build_task_panel_context(
+        session,
+        project,
+        availability,
+        collaborators,
+        project_owner,
+    )
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="projects",
+        project=availability.project,
+        availability=availability,
+        can_edit_project=can_edit_this_project,
+        task_view_mode=view_mode if view_mode in ("list", "kanban") else "list",
+        **task_ctx,
+    )
+    return templates.TemplateResponse(request, "partials/project_tasks_panel.html", ctx)
+
+
+@router.get("/projects/{project_id}/tasks/panel", response_class=HTMLResponse)
+async def project_tasks_panel(
+    project_id: int,
+    request: Request,
+    view: str = Query(default="list"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    if not current_user.has_any_permission("project:read", "project:use", "project:read_public"):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    project = await ProjectService.get_project(session, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    role = await ProjectService.get_effective_project_role(session, project, current_user)
+    if role == "none":
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return await _render_tasks_panel_response(
+        request, session, current_user, project, view_mode=view
+    )
+
+
+@router.post("/projects/{project_id}/tasks")
+async def create_project_task(
+    project_id: int,
+    request: Request,
+    title: str = Form(default=""),
+    description: str = Form(default=""),
+    status: str = Form(default="todo"),
+    priority: str = Form(default="medium"),
+    milestone: str = Form(default=""),
+    due_date: str = Form(default=""),
+    assignee_user_id: str = Form(default=""),
+    bom_item_id: str = Form(default=""),
+    view_mode: str = Form(default="list"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> Response:
+    project = await _require_editable_project(session, project_id, current_user)
+    parsed_assignee = int(assignee_user_id) if assignee_user_id.strip().isdigit() else None
+    parsed_bom = int(bom_item_id) if bom_item_id.strip().isdigit() else None
+    try:
+        await ProjectService.create_task(
+            session,
+            project_id,
+            title=title,
+            description=description,
+            status=status,
+            priority=priority,
+            milestone=milestone,
+            due_date=_parse_due_date(due_date),
+            assignee_user_id=parsed_assignee,
+            bom_item_id=parsed_bom,
+            created_by_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _redirect(project_id, tab="tasks", error=str(exc))
+
+    if request.headers.get("HX-Request") == "true":
+        return await _render_tasks_panel_response(
+            request, session, current_user, project, view_mode=view_mode
+        )
+    return _redirect(project_id, tab="tasks", saved="task_created")
+
+
+@router.post("/projects/{project_id}/tasks/{task_id}/toggle")
+async def toggle_project_task(
+    project_id: int,
+    task_id: int,
+    request: Request,
+    target_status: str = Form(default=""),
+    view_mode: str = Form(default="list"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> Response:
+    project = await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.toggle_task_status(
+            session,
+            project_id,
+            task_id,
+            target_status=target_status.strip() or None,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _redirect(project_id, tab="tasks", error=str(exc))
+
+    if request.headers.get("HX-Request") == "true":
+        return await _render_tasks_panel_response(
+            request, session, current_user, project, view_mode=view_mode
+        )
+    return _redirect(project_id, tab="tasks", saved="task_updated")
+
+
+@router.post("/projects/{project_id}/tasks/{task_id}/update")
+async def update_project_task(
+    project_id: int,
+    task_id: int,
+    request: Request,
+    title: str = Form(default=""),
+    description: str = Form(default=""),
+    status: str = Form(default="todo"),
+    priority: str = Form(default="medium"),
+    milestone: str = Form(default=""),
+    due_date: str = Form(default=""),
+    assignee_user_id: str = Form(default=""),
+    bom_item_id: str = Form(default=""),
+    view_mode: str = Form(default="list"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> Response:
+    project = await _require_editable_project(session, project_id, current_user)
+    parsed_assignee = int(assignee_user_id) if assignee_user_id.strip().isdigit() else None
+    parsed_bom = int(bom_item_id) if bom_item_id.strip().isdigit() else None
+    try:
+        await ProjectService.update_task(
+            session,
+            project_id,
+            task_id,
+            title=title,
+            description=description,
+            status=status,
+            priority=priority,
+            milestone=milestone,
+            due_date=_parse_due_date(due_date),
+            assignee_user_id=parsed_assignee,
+            bom_item_id=parsed_bom,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return _redirect(project_id, tab="tasks", error=str(exc))
+
+    if request.headers.get("HX-Request") == "true":
+        return await _render_tasks_panel_response(
+            request, session, current_user, project, view_mode=view_mode
+        )
+    return _redirect(project_id, tab="tasks", saved="task_updated")
+
+
+@router.post("/projects/{project_id}/tasks/{task_id}/delete")
+async def delete_project_task(
+    project_id: int,
+    task_id: int,
+    request: Request,
+    view_mode: str = Form(default="list"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> Response:
+    project = await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.delete_task(session, project_id, task_id)
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _redirect(project_id, tab="tasks", error=str(exc))
+
+    if request.headers.get("HX-Request") == "true":
+        return await _render_tasks_panel_response(
+            request, session, current_user, project, view_mode=view_mode
+        )
+    return _redirect(project_id, tab="tasks", saved="task_deleted")
 
 
 __all__ = ["router"]

@@ -185,6 +185,8 @@
           {% include "partials/_capture_card.html" %}
         {% elif w.id == "pinned_tools" %}
           {% include "partials/widgets/_pinned_tools.html" %}
+        {% elif w.id == "project_tasks" and (can('project:read') or can('project:use') or can('project:read_public')) %}
+          {% include "partials/widgets/_project_tasks.html" %}
         {% elif w.rendered_card_html %}
           {{ w.rendered_card_html | safe }}
         {% endif %}

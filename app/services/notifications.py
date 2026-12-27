@@ -27,6 +27,8 @@ EVENT_TOGGLE_MAP: dict[str, str] = {
     "low_stock": "on_low_stock",
     "overdue_lending": "on_overdue_lending",
     "ams_unknown_spool": "on_ams_unknown_spool",
+    "project_task_created": "on_project_task_created",
+    "project_task_overdue": "on_project_task_overdue",
 }
 
 

@@ -60,6 +60,18 @@ class ProjectStatus(str, Enum):
     COMPLETED = "completed"
 
 
+class ProjectTaskStatus(str, Enum):
+    TODO = "todo"
+    IN_PROGRESS = "in_progress"
+    DONE = "done"
+
+
+class ProjectTaskPriority(str, Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
 class ExportStatus(str, Enum):
     PENDING = "pending"
     SENT = "sent"
@@ -535,6 +547,42 @@ class ProjectSnapshot(SQLModel, table=True):
     )
     created_by_user_id: int | None = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class ProjectTask(SQLModel, table=True):
+    __tablename__ = "project_tasks"
+
+    id: int | None = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    bom_item_id: int | None = Field(
+        default=None,
+        sa_column=Column(
+            Integer,
+            ForeignKey("project_bom_items.id", ondelete="SET NULL"),
+            nullable=True,
+            index=True,
+        ),
+    )
+    title: str = Field(max_length=200)
+    description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    status: ProjectTaskStatus = Field(default=ProjectTaskStatus.TODO, index=True)
+    priority: ProjectTaskPriority = Field(default=ProjectTaskPriority.MEDIUM, index=True)
+    milestone: str | None = Field(default=None, max_length=120, index=True)
+    due_date: datetime | None = Field(default=None, index=True)
+    assignee_user_id: int | None = Field(
+        default=None,
+        sa_column=Column(
+            Integer,
+            ForeignKey("users.id", ondelete="SET NULL"),
+            nullable=True,
+            index=True,
+        ),
+    )
+    sort_order: int = Field(default=100, index=True)
+    created_by_user_id: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+    completed_at: datetime | None = Field(default=None, index=True)
+    overdue_notified_at: datetime | None = Field(default=None)
 
 
 class AssistantMessage(SQLModel, table=True):

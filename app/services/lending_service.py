@@ -251,6 +251,9 @@ class LendingService:
             try:
                 async with get_session_factory()() as session:
                     await cls.notify_overdue_lendings(session)
+                    from app.services.project_service import ProjectService
+
+                    await ProjectService.notify_overdue_tasks(session)
             except asyncio.CancelledError:
                 raise
             except Exception:

@@ -25,6 +25,9 @@ from app.models import (
     ProjectMoodboardNote,
     ProjectSnapshot,
     ProjectStatus,
+    ProjectTask,
+    ProjectTaskPriority,
+    ProjectTaskStatus,
     RestockStatus,
     Role,
     TransactionReason,
@@ -634,6 +637,14 @@ class ProjectService:
         ).scalars().all()
         for nt in notes:
             await session.delete(nt)
+
+        tasks = (
+            await session.execute(
+                select(ProjectTask).where(ProjectTask.project_id == project_id)
+            )
+        ).scalars().all()
+        for tk in tasks:
+            await session.delete(tk)
 
         pcb_rows = (
             await session.execute(select(PcbAnalysis).where(PcbAnalysis.project_id == project_id))
@@ -1457,3 +1468,356 @@ class ProjectService:
             raise ValueError("snapshot_not_found")
         await session.delete(snap)
         await session.commit()
+
+    # -------------------------------------------------------------------- Tasks
+
+    @staticmethod
+    def _parse_task_status(raw: str | None) -> ProjectTaskStatus:
+        val = (raw or "").strip().lower()
+        for st in ProjectTaskStatus:
+            if st.value == val:
+                return st
+        return ProjectTaskStatus.TODO
+
+    @staticmethod
+    def _parse_task_priority(raw: str | None) -> ProjectTaskPriority:
+        val = (raw or "").strip().lower()
+        for pr in ProjectTaskPriority:
+            if pr.value == val:
+                return pr
+        return ProjectTaskPriority.MEDIUM
+
+    @staticmethod
+    async def list_tasks(session: AsyncSession, project_id: int) -> list[ProjectTask]:
+        stmt = (
+            select(ProjectTask)
+            .where(ProjectTask.project_id == project_id)
+            .order_by(ProjectTask.sort_order.asc(), ProjectTask.id.asc())
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    @staticmethod
+    async def get_task_counts_by_project(
+        session: AsyncSession,
+        project_ids: list[int],
+    ) -> dict[int, tuple[int, int]]:
+        if not project_ids:
+            return {}
+        rows = (
+            await session.execute(
+                select(ProjectTask.project_id, ProjectTask.status).where(
+                    ProjectTask.project_id.in_(project_ids)
+                )
+            )
+        ).all()
+        counts: dict[int, list[int]] = {pid: [0, 0] for pid in project_ids}
+        for pid, status in rows:
+            entry = counts.setdefault(int(pid), [0, 0])
+            entry[1] += 1
+            st_val = status.value if isinstance(status, ProjectTaskStatus) else str(status)
+            if st_val == ProjectTaskStatus.DONE.value:
+                entry[0] += 1
+        return {pid: (v[0], v[1]) for pid, v in counts.items()}
+
+    @classmethod
+    async def create_task(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        *,
+        title: str,
+        description: str | None = None,
+        status: str | None = None,
+        priority: str | None = None,
+        milestone: str | None = None,
+        due_date: Any = None,
+        assignee_user_id: int | None = None,
+        bom_item_id: int | None = None,
+        created_by_user_id: int | None = None,
+    ) -> ProjectTask:
+        clean_title = (title or "").strip()[:200]
+        if not clean_title:
+            raise ValueError("empty_task_title")
+
+        if bom_item_id is not None:
+            bom = await session.get(ProjectBomItem, bom_item_id)
+            if bom is None or bom.project_id != project_id:
+                raise ValueError("bom_item_not_found")
+
+        clean_assignee: int | None = None
+        if assignee_user_id is not None and assignee_user_id > 0:
+            u = await session.get(User, assignee_user_id)
+            if u is not None and u.is_active:
+                clean_assignee = u.id
+
+        parsed_status = cls._parse_task_status(status)
+        parsed_priority = cls._parse_task_priority(priority)
+        clean_milestone = (milestone or "").strip()[:120] or None
+        clean_desc = (description or "").strip()[:2000] or None
+
+        existing_max = (
+            await session.execute(
+                select(ProjectTask.sort_order)
+                .where(ProjectTask.project_id == project_id)
+                .order_by(ProjectTask.sort_order.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        next_order = (int(existing_max) + 10) if existing_max is not None else 100
+
+        task = ProjectTask(
+            project_id=project_id,
+            bom_item_id=bom_item_id,
+            title=clean_title,
+            description=clean_desc,
+            status=parsed_status,
+            priority=parsed_priority,
+            milestone=clean_milestone,
+            due_date=due_date,
+            assignee_user_id=clean_assignee,
+            sort_order=next_order,
+            created_by_user_id=(
+                created_by_user_id if (created_by_user_id and created_by_user_id > 0) else None
+            ),
+            completed_at=utcnow() if parsed_status == ProjectTaskStatus.DONE else None,
+        )
+        session.add(task)
+        await session.commit()
+        await session.refresh(task)
+
+        from app.services.notifications import NotificationService
+
+        proj = await session.get(Project, project_id)
+        proj_name = proj.name if proj is not None else f"Project #{project_id}"
+        recipient_email: str | None = None
+        if clean_assignee is not None:
+            assignee_obj = await session.get(User, clean_assignee)
+            if assignee_obj is not None and getattr(assignee_obj, "email", None):
+                recipient_email = str(assignee_obj.email).strip() or None
+            elif assignee_obj is not None and "@" in (assignee_obj.username or ""):
+                recipient_email = assignee_obj.username.strip()
+
+        NotificationService.schedule_event(
+            "project_task_created",
+            f"New task in {proj_name}: {task.title}",
+            f"Priority: {parsed_priority.value}"
+            + (f" | Milestone: {clean_milestone}" if clean_milestone else "")
+            + (f" | Due: {due_date.strftime('%Y-%m-%d')}" if due_date is not None else ""),
+            recipient_email=recipient_email,
+            payload={
+                "project_id": project_id,
+                "project_name": proj_name,
+                "task_id": task.id,
+                "title": task.title,
+                "priority": parsed_priority.value,
+                "milestone": clean_milestone,
+                "due_date": due_date.strftime("%Y-%m-%d") if due_date is not None else None,
+            },
+        )
+        return task
+
+    @classmethod
+    async def update_task(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        task_id: int,
+        *,
+        title: str | None = None,
+        description: str | None = None,
+        status: str | None = None,
+        priority: str | None = None,
+        milestone: str | None = None,
+        due_date: Any = ...,
+        assignee_user_id: int | None = ...,  # type: ignore[assignment]
+        bom_item_id: int | None = ...,  # type: ignore[assignment]
+        sort_order: int | None = None,
+    ) -> ProjectTask:
+        task = await session.get(ProjectTask, task_id)
+        if task is None or task.project_id != project_id:
+            raise ValueError("task_not_found")
+
+        if title is not None:
+            clean_title = title.strip()[:200]
+            if not clean_title:
+                raise ValueError("empty_task_title")
+            task.title = clean_title
+        if description is not None:
+            task.description = description.strip()[:2000] or None
+        if status is not None:
+            new_status = cls._parse_task_status(status)
+            if new_status == ProjectTaskStatus.DONE and task.status != ProjectTaskStatus.DONE:
+                task.completed_at = utcnow()
+            elif new_status != ProjectTaskStatus.DONE:
+                task.completed_at = None
+            task.status = new_status
+        if priority is not None:
+            task.priority = cls._parse_task_priority(priority)
+        if milestone is not None:
+            task.milestone = milestone.strip()[:120] or None
+        if due_date is not ...:
+            task.due_date = due_date
+            task.overdue_notified_at = None
+        if assignee_user_id is not ...:
+            if assignee_user_id is not None and assignee_user_id > 0:
+                u = await session.get(User, assignee_user_id)
+                task.assignee_user_id = u.id if (u is not None and u.is_active) else None
+            else:
+                task.assignee_user_id = None
+        if bom_item_id is not ...:
+            if bom_item_id is not None:
+                bom = await session.get(ProjectBomItem, bom_item_id)
+                if bom is None or bom.project_id != project_id:
+                    raise ValueError("bom_item_not_found")
+                task.bom_item_id = bom.id
+            else:
+                task.bom_item_id = None
+        if sort_order is not None:
+            task.sort_order = int(sort_order)
+
+        session.add(task)
+        await session.commit()
+        await session.refresh(task)
+        return task
+
+    @classmethod
+    async def toggle_task_status(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        task_id: int,
+        *,
+        target_status: str | None = None,
+    ) -> ProjectTask:
+        task = await session.get(ProjectTask, task_id)
+        if task is None or task.project_id != project_id:
+            raise ValueError("task_not_found")
+        if target_status is not None and target_status.strip():
+            next_status = cls._parse_task_status(target_status)
+        else:
+            next_status = (
+                ProjectTaskStatus.TODO
+                if task.status == ProjectTaskStatus.DONE
+                else ProjectTaskStatus.DONE
+            )
+        task.status = next_status
+        task.completed_at = utcnow() if next_status == ProjectTaskStatus.DONE else None
+        session.add(task)
+        await session.commit()
+        await session.refresh(task)
+        return task
+
+    @staticmethod
+    async def delete_task(session: AsyncSession, project_id: int, task_id: int) -> None:
+        task = await session.get(ProjectTask, task_id)
+        if task is None or task.project_id != project_id:
+            raise ValueError("task_not_found")
+        await session.delete(task)
+        await session.commit()
+
+    @classmethod
+    async def list_open_tasks_for_user(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext | Any,
+        *,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        visible_projects = await cls.list_visible_projects(session, current_user)
+        if not visible_projects:
+            return []
+        project_by_id = {int(p.id): p for p in visible_projects if p.id is not None}
+        if not project_by_id:
+            return []
+
+        rows = (
+            await session.execute(
+                select(ProjectTask).where(
+                    ProjectTask.project_id.in_(list(project_by_id.keys())),
+                    ProjectTask.status != ProjectTaskStatus.DONE,
+                )
+            )
+        ).scalars().all()
+        if not rows:
+            return []
+
+        uid = getattr(current_user, "id", None)
+        prio_rank = {
+            ProjectTaskPriority.HIGH.value: 0,
+            ProjectTaskPriority.MEDIUM.value: 1,
+            ProjectTaskPriority.LOW.value: 2,
+        }
+
+        def _sort_key(t: ProjectTask) -> tuple[Any, ...]:
+            assigned_to_me = 0 if (uid and t.assignee_user_id == uid) else 1
+            has_due = 0 if t.due_date is not None else 1
+            due_ts = t.due_date.timestamp() if t.due_date is not None else float("inf")
+            pr = t.priority.value if isinstance(t.priority, ProjectTaskPriority) else str(t.priority)
+            return (assigned_to_me, has_due, due_ts, prio_rank.get(pr, 1), t.sort_order, t.id or 0)
+
+        ordered = sorted(rows, key=_sort_key)[: max(1, int(limit))]
+        return [
+            {
+                "task": t,
+                "project": project_by_id.get(t.project_id),
+            }
+            for t in ordered
+        ]
+
+    @classmethod
+    async def notify_overdue_tasks(cls, session: AsyncSession) -> int:
+        """Check open project tasks with an expired due_date and schedule alerts once."""
+        from app.services.notifications import NotificationService
+        from app.services.settings_service import SettingsService
+
+        cfg = await SettingsService.get_effective_notification_config(session)
+        if not cfg.on_project_task_overdue:
+            return 0
+
+        now_dt = utcnow()
+        today = now_dt.date()
+        stmt = select(ProjectTask).where(
+            ProjectTask.status != ProjectTaskStatus.DONE,
+            ProjectTask.due_date.is_not(None),
+            ProjectTask.overdue_notified_at.is_(None),
+        )
+        candidates = list((await session.execute(stmt)).scalars().all())
+        if not candidates:
+            return 0
+
+        notified = 0
+        for task in candidates:
+            if task.due_date is None or task.due_date.date() >= today:
+                continue
+            proj = await session.get(Project, task.project_id)
+            proj_name = proj.name if proj is not None else f"Project #{task.project_id}"
+            recipient_email: str | None = None
+            if task.assignee_user_id:
+                assignee_obj = await session.get(User, task.assignee_user_id)
+                if assignee_obj is not None and getattr(assignee_obj, "email", None):
+                    recipient_email = str(assignee_obj.email).strip() or None
+                elif assignee_obj is not None and "@" in (assignee_obj.username or ""):
+                    recipient_email = assignee_obj.username.strip()
+
+            due_str = task.due_date.strftime("%Y-%m-%d")
+            NotificationService.schedule_event(
+                "project_task_overdue",
+                f"Overdue task in {proj_name}: {task.title}",
+                f"Task '{task.title}' in {proj_name} was due on {due_str}.",
+                recipient_email=recipient_email,
+                payload={
+                    "project_id": task.project_id,
+                    "project_name": proj_name,
+                    "task_id": task.id,
+                    "title": task.title,
+                    "due_date": due_str,
+                },
+                cfg=cfg,
+            )
+            task.overdue_notified_at = now_dt
+            session.add(task)
+            notified += 1
+
+        if notified > 0:
+            await session.commit()
+        return notified
