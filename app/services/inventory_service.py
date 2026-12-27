@@ -2636,6 +2636,24 @@ class InventoryService:
                     )
                 except Exception:
                     pass
+                try:
+                    from app.services.notifications import NotificationService
+
+                    NotificationService.schedule_event(
+                        "low_stock",
+                        f"Low stock: {item.name}",
+                        f"{item.name} is at {total_qty:g} {item.unit} (min: {item.min_quantity:g} {item.unit}).",
+                        payload={
+                            "item_id": item.id,
+                            "item_code": item.code or "",
+                            "item_name": item.name,
+                            "quantity": total_qty,
+                            "min_quantity": item.min_quantity,
+                            "unit": item.unit,
+                        },
+                    )
+                except Exception:
+                    pass
         else:
             if item.restock_status == RestockStatus.NEEDED and not has_low_fill and total_qty > item.min_quantity:
                 item.restock_status = RestockStatus.OK

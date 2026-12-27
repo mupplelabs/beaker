@@ -852,6 +852,33 @@ class AmsSyncService:
         )
         session.add(entry)
         await session.flush()
+        try:
+            from app.services.notifications import NotificationService
+
+            spool_desc = " ".join(
+                part
+                for part in (
+                    clean_vendor or "",
+                    clean_mat_label or clean_mat or "",
+                    clean_color_name or clean_hex or "",
+                )
+                if part
+            ).strip() or "Unknown Spool"
+            NotificationService.schedule_event(
+                "ams_unknown_spool",
+                f"AMS: Unknown spool detected ({spool_desc})",
+                f"Printer {entry.printer_id} slot {entry.slot_index + 1} detected an unmatched spool: {spool_desc}.",
+                payload={
+                    "printer_id": entry.printer_id,
+                    "slot_index": entry.slot_index,
+                    "rfid_uid": clean_uid or "",
+                    "material": clean_mat or "",
+                    "color_hex": clean_hex or "",
+                    "vendor": clean_vendor or "",
+                },
+            )
+        except Exception:
+            pass
         return entry, None
 
     # ------------------------------------------------------------------ Queue Actions & Queries

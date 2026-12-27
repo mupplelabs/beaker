@@ -228,6 +228,26 @@
         </button>
       {% endif %}
 
+      {% if "notifications" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-notifications"
+          aria-controls="admin-tabpanel-notifications"
+          data-tab-key="notifications"
+          class="admin-nav-item"
+          :class="activeTab === 'notifications' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'notifications' else 'false' }}"
+          :aria-selected="activeTab === 'notifications' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'notifications' else '-1' }}"
+          :tabindex="activeTab === 'notifications' ? '0' : '-1'"
+          @click.prevent="selectTab('notifications', false)"
+        >
+          {{ icon("plug", size=16) }}
+          <span>{{ t("admin.tab_notifications") }}</span>
+        </button>
+      {% endif %}
+
       {% if "trash" in allowed_tabs %}
         <button
           type="button"
@@ -556,6 +576,23 @@
             {% set saved = full_saved if active_tab == "plugins" else "" %}
             {% set error_msg = full_error if active_tab == "plugins" else "" %}
             {% include "partials/admin_tab_plugins.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "notifications" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-notifications"
+          role="tabpanel"
+          aria-labelledby="admin-tab-notifications"
+          data-tab-key="notifications"
+          x-show="activeTab === 'notifications'"
+          {% if active_tab != "notifications" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-notifications">
+            {% set saved = full_saved if active_tab == "notifications" else "" %}
+            {% set error_msg = full_error if active_tab == "notifications" else "" %}
+            {% include "partials/admin_tab_notifications.html" %}
           </div>
         </div>
       {% endif %}

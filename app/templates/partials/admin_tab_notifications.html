@@ -1,0 +1,369 @@
+{% if saved == "notifications" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_notifications") }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if notif_test_result %}
+  <div class="alert-banner {{ 'alert-banner-emerald' if notif_test_result.ok else 'alert-banner-amber' }}" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check" if notif_test_result.ok else "alert-triangle", size=16) }}
+      <span>{{ notif_test_result.message }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if error_msg %}
+  <div class="alert-banner alert-banner-amber" role="alert">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ error_msg }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+<form
+  id="notifications-settings-form"
+  class="settings-card"
+  action="/admin/settings/notifications"
+  method="POST"
+  hx-post="/admin/settings/notifications"
+  hx-target="#admin-pane-notifications"
+  hx-swap="innerHTML"
+  hx-indicator="#notifications-save-spinner"
+>
+  <div class="settings-card-header">
+    <div>
+      <h2 class="settings-card-title">
+        {{ icon("plug", size=17) }}
+        <span>{{ t("admin.notifications_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("admin.notifications_subheading") }}</p>
+    </div>
+  </div>
+
+  <!-- Section 1: Push & Webhook -->
+  <div class="settings-section-label" style="margin-top: 8px; font-weight: 600; font-size: 0.85rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;">
+    {{ t("admin.notifications_section_webhook") }}
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-webhook-enabled" class="settings-row-title">{{ t("admin.notifications_webhook_enabled_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_webhook_enabled_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <label class="toggle-switch">
+        <input
+          type="checkbox"
+          id="notif-webhook-enabled"
+          name="webhook_enabled"
+          value="true"
+          {% if notifications_cfg.webhook_enabled %}checked{% endif %}
+        >
+        <span class="toggle-slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-webhook-url" class="settings-row-title">{{ t("admin.notifications_webhook_url_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_webhook_url_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input
+        type="url"
+        id="notif-webhook-url"
+        name="webhook_url"
+        value="{{ notifications_cfg.webhook_url }}"
+        placeholder="https://ntfy.sh/beaker-alerts"
+        style="min-inline-size: 260px;"
+      >
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-webhook-method" class="settings-row-title">{{ t("admin.notifications_webhook_method_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_webhook_method_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <select id="notif-webhook-method" name="webhook_method">
+        <option value="POST" {% if notifications_cfg.webhook_method == "POST" %}selected{% endif %}>POST (JSON)</option>
+        <option value="GET" {% if notifications_cfg.webhook_method == "GET" %}selected{% endif %}>GET (Query)</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-webhook-headers" class="settings-row-title">{{ t("admin.notifications_webhook_headers_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_webhook_headers_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="display: flex; flex-direction: column; gap: 6px; align-items: flex-end;">
+      <input
+        type="password"
+        id="notif-webhook-headers"
+        name="webhook_headers_json"
+        class="mono"
+        autocomplete="off"
+        value="{{ notifications_cfg.masked_webhook_headers }}"
+        placeholder='{"Authorization": "Bearer ..."}'
+        style="min-inline-size: 260px;"
+      >
+      {% if notifications_cfg.has_webhook_headers %}
+        <label style="font-size: 0.78rem; display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted);">
+          <input type="checkbox" name="clear_webhook_headers" value="true">
+          <span>{{ t("admin.notifications_clear_secret") }}</span>
+        </label>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("admin.notifications_test_webhook_label") }}</span>
+      <p class="settings-row-desc">{{ t("admin.notifications_test_webhook_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <button
+        type="button"
+        class="btn btn-sm"
+        hx-post="/admin/notifications/test-webhook"
+        hx-include="#notifications-settings-form"
+        hx-target="#admin-pane-notifications"
+        hx-swap="innerHTML"
+      >
+        {{ t("admin.notifications_test_webhook_btn") }}
+      </button>
+    </div>
+  </div>
+
+  <!-- Section 2: E-Mail (SMTP) -->
+  <div class="settings-section-label" style="margin-top: 20px; font-weight: 600; font-size: 0.85rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;">
+    {{ t("admin.notifications_section_smtp") }}
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-smtp-enabled" class="settings-row-title">{{ t("admin.notifications_smtp_enabled_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_smtp_enabled_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <label class="toggle-switch">
+        <input
+          type="checkbox"
+          id="notif-smtp-enabled"
+          name="smtp_enabled"
+          value="true"
+          {% if notifications_cfg.smtp_enabled %}checked{% endif %}
+        >
+        <span class="toggle-slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-smtp-host" class="settings-row-title">{{ t("admin.notifications_smtp_host_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_smtp_host_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input
+        type="text"
+        id="notif-smtp-host"
+        name="smtp_host"
+        value="{{ notifications_cfg.smtp_host }}"
+        placeholder="smtp.example.com"
+        style="min-inline-size: 240px;"
+      >
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-smtp-port" class="settings-row-title">{{ t("admin.notifications_smtp_port_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_smtp_port_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input
+        type="number"
+        inputmode="numeric"
+        min="1"
+        max="65535"
+        id="notif-smtp-port"
+        name="smtp_port"
+        class="mono"
+        value="{{ notifications_cfg.smtp_port }}"
+        style="min-inline-size: 110px; max-inline-size: 130px;"
+      >
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-smtp-security" class="settings-row-title">{{ t("admin.notifications_smtp_security_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_smtp_security_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <select id="notif-smtp-security" name="smtp_security">
+        <option value="starttls" {% if notifications_cfg.smtp_security == "starttls" %}selected{% endif %}>STARTTLS (587)</option>
+        <option value="ssl" {% if notifications_cfg.smtp_security == "ssl" %}selected{% endif %}>SSL/TLS (465)</option>
+        <option value="none" {% if notifications_cfg.smtp_security == "none" %}selected{% endif %}>None (25 / Relay)</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-smtp-user" class="settings-row-title">{{ t("admin.notifications_smtp_user_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_smtp_user_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input
+        type="text"
+        id="notif-smtp-user"
+        name="smtp_user"
+        autocomplete="off"
+        value="{{ notifications_cfg.smtp_user }}"
+        style="min-inline-size: 240px;"
+      >
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-smtp-password" class="settings-row-title">{{ t("admin.notifications_smtp_password_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_smtp_password_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="display: flex; flex-direction: column; gap: 6px; align-items: flex-end;">
+      <input
+        type="password"
+        id="notif-smtp-password"
+        name="smtp_password"
+        autocomplete="new-password"
+        value="{{ notifications_cfg.masked_smtp_password }}"
+        style="min-inline-size: 240px;"
+      >
+      {% if notifications_cfg.has_smtp_password %}
+        <label style="font-size: 0.78rem; display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted);">
+          <input type="checkbox" name="clear_smtp_password" value="true">
+          <span>{{ t("admin.notifications_clear_secret") }}</span>
+        </label>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-smtp-from" class="settings-row-title">{{ t("admin.notifications_smtp_from_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_smtp_from_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input
+        type="email"
+        id="notif-smtp-from"
+        name="smtp_from"
+        value="{{ notifications_cfg.smtp_from }}"
+        placeholder="beaker@example.com"
+        style="min-inline-size: 240px;"
+      >
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-test-email-to" class="settings-row-title">{{ t("admin.notifications_test_email_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_test_email_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+      <input
+        type="email"
+        id="notif-test-email-to"
+        name="test_email_to"
+        value="{{ test_email_to | default('') }}"
+        placeholder="admin@example.com"
+        style="min-inline-size: 200px;"
+      >
+      <button
+        type="button"
+        class="btn btn-sm"
+        hx-post="/admin/notifications/test-email"
+        hx-include="#notifications-settings-form"
+        hx-target="#admin-pane-notifications"
+        hx-swap="innerHTML"
+      >
+        {{ t("admin.notifications_test_email_btn") }}
+      </button>
+    </div>
+  </div>
+
+  <!-- Section 3: Events (Opt-in) -->
+  <div class="settings-section-label" style="margin-top: 20px; font-weight: 600; font-size: 0.85rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;">
+    {{ t("admin.notifications_section_events") }}
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-on-low-stock" class="settings-row-title">{{ t("admin.notifications_on_low_stock_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_on_low_stock_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <label class="toggle-switch">
+        <input
+          type="checkbox"
+          id="notif-on-low-stock"
+          name="on_low_stock"
+          value="true"
+          {% if notifications_cfg.on_low_stock %}checked{% endif %}
+        >
+        <span class="toggle-slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-on-overdue" class="settings-row-title">{{ t("admin.notifications_on_overdue_lending_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_on_overdue_lending_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <label class="toggle-switch">
+        <input
+          type="checkbox"
+          id="notif-on-overdue"
+          name="on_overdue_lending"
+          value="true"
+          {% if notifications_cfg.on_overdue_lending %}checked{% endif %}
+        >
+        <span class="toggle-slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="notif-on-ams" class="settings-row-title">{{ t("admin.notifications_on_ams_unknown_spool_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.notifications_on_ams_unknown_spool_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <label class="toggle-switch">
+        <input
+          type="checkbox"
+          id="notif-on-ams"
+          name="on_ams_unknown_spool"
+          value="true"
+          {% if notifications_cfg.on_ams_unknown_spool %}checked{% endif %}
+        >
+        <span class="toggle-slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="settings-card-footer" style="margin-top: 16px; display: flex; justify-content: flex-end; align-items: center; gap: 10px;">
+    <span id="notifications-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+    <button type="submit" class="btn btn-primary">{{ t("common.save") }}</button>
+  </div>
+</form>

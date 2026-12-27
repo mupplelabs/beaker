@@ -132,3 +132,65 @@ class LendingService:
         await session.commit()
         await session.refresh(item)
         return item
+
+    @classmethod
+    async def notify_overdue_lendings(cls, session: AsyncSession) -> int:
+        """Check lent items with an expired ``due_date`` attribute and schedule non-blocking alerts."""
+        from datetime import date, datetime
+
+        from app.services.notifications import NotificationService
+        from app.services.settings_service import SettingsService
+
+        cfg = await SettingsService.get_effective_notification_config(session)
+        if not cfg.on_overdue_lending:
+            return 0
+
+        stmt = select(Item).where(Item.lent_to_user_id.is_not(None), Item.deleted_at.is_(None))
+        lent_items = list((await session.execute(stmt)).scalars().all())
+        if not lent_items:
+            return 0
+
+        now_dt = utcnow()
+        today = now_dt.date()
+        notified = 0
+        for item in lent_items:
+            attrs = item.attributes if isinstance(item.attributes, dict) else {}
+            raw_due = str(attrs.get("due_date") or "").strip()
+            if not raw_due:
+                continue
+            try:
+                if "T" in raw_due or " " in raw_due:
+                    due_dt = datetime.fromisoformat(raw_due.replace("Z", "+00:00"))
+                    is_overdue = due_dt.replace(tzinfo=None) < now_dt.replace(tzinfo=None)
+                else:
+                    due_d = date.fromisoformat(raw_due[:10])
+                    is_overdue = due_d < today
+            except ValueError:
+                continue
+            if not is_overdue:
+                continue
+
+            borrower = await session.get(User, item.lent_to_user_id) if item.lent_to_user_id else None
+            borrower_name = borrower.display_name if borrower else str(item.lent_to_user_id or "Unknown")
+            recipient_email = str(attrs.get("borrower_email") or "").strip()
+            if not recipient_email and borrower and getattr(borrower, "email", None):
+                recipient_email = str(borrower.email).strip()
+            if not recipient_email and borrower and "@" in (borrower.username or ""):
+                recipient_email = borrower.username.strip()
+
+            NotificationService.schedule_event(
+                "overdue_lending",
+                f"Overdue lending: {item.name}",
+                f"{item.name} lent to {borrower_name} was due on {raw_due}.",
+                recipient_email=recipient_email or None,
+                payload={
+                    "item_id": item.id,
+                    "item_name": item.name,
+                    "borrower_id": item.lent_to_user_id,
+                    "borrower_name": borrower_name,
+                    "due_date": raw_due,
+                },
+                cfg=cfg,
+            )
+            notified += 1
+        return notified

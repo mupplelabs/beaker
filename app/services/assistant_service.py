@@ -530,6 +530,40 @@ class AssistantService:
                     "required": ["item_id", "storage_location_id"],
                 },
             },
+            {
+                "name": "propose_send_message",
+                "description": (
+                    "Propose sending an email or webhook/push notification to a recipient. "
+                    "Creates a confirmation card in chat; never sends without explicit user confirmation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "recipient_name": {
+                            "type": "string",
+                            "description": "Display name of the recipient.",
+                        },
+                        "recipient_address": {
+                            "type": "string",
+                            "description": "Email address (for channel='email') or optional target label (for channel='webhook').",
+                        },
+                        "subject": {
+                            "type": "string",
+                            "description": "Message subject or title.",
+                        },
+                        "body": {
+                            "type": "string",
+                            "description": "Plain-text message body.",
+                        },
+                        "channel": {
+                            "type": "string",
+                            "enum": ["email", "webhook"],
+                            "description": "Delivery channel: 'email' (SMTP) or 'webhook' (Push/Webhook).",
+                        },
+                    },
+                    "required": ["recipient_name", "recipient_address", "subject", "body", "channel"],
+                },
+            },
         ]
 
         if include_web_search:
@@ -1419,6 +1453,55 @@ class AssistantService:
                 "message": f"Prepared stock adjustment card for '{item.name}' at '{loc.name}'.",
             }
 
+        # ---- 15. propose_send_message
+        if tool_name == "propose_send_message":
+            recipient_name = str(args.get("recipient_name") or "").strip()[:120]
+            recipient_address = str(args.get("recipient_address") or "").strip()[:255]
+            subject = str(args.get("subject") or "").strip()[:200]
+            body = str(args.get("body") or "").strip()[:4000]
+            channel = str(args.get("channel") or "email").strip().lower()
+            if channel not in ("email", "webhook"):
+                return {"ok": False, "error": "channel must be 'email' or 'webhook'."}
+            if not subject or not body:
+                return {"ok": False, "error": "subject and body are required."}
+            if channel == "email" and (not recipient_address or "@" not in recipient_address):
+                return {"ok": False, "error": "Valid recipient_address email is required for email channel."}
+
+            params = {
+                "recipient_name": recipient_name or recipient_address or "Recipient",
+                "recipient_address": recipient_address,
+                "subject": subject,
+                "body": body,
+                "channel": channel,
+            }
+            token = cls.sign_action_token(
+                user_id=current_user.id,
+                action_type="propose_send_message",
+                params=params,
+            )
+            target_label = f"{params['recipient_name']} ({recipient_address})" if recipient_address else params["recipient_name"]
+            actions_out.append(
+                ProposedAssistantAction(
+                    action_id=f"act-{uuid.uuid4().hex[:8]}",
+                    action_type="propose_send_message",
+                    title=f"Send {channel.upper()}: {subject}",
+                    description=f"To {target_label} via {channel}.",
+                    confirm_token=token,
+                    params_preview={
+                        "channel": channel,
+                        "recipient_name": params["recipient_name"],
+                        "recipient_address": recipient_address,
+                        "subject": subject,
+                        "body": body,
+                    },
+                )
+            )
+            return {
+                "ok": True,
+                "status": "awaiting_user_confirmation",
+                "message": f"Prepared {channel} message card for '{target_label}'.",
+            }
+
         # ---- Dynamic Remote MCP Tools (`mcp__<slug>__<tool_name>`)
         parsed_mcp = McpClientService.parse_namespaced_tool(tool_name)
         if parsed_mcp is not None:
@@ -1842,6 +1925,43 @@ class AssistantService:
                 "url": f"/items/{item.id}",
             }
 
+        if action_type == "propose_send_message":
+            from app.services.notifications import NotificationService
+
+            channel = str(params.get("channel") or "email").strip().lower()
+            recipient_name = str(params.get("recipient_name") or "").strip()
+            recipient_address = str(params.get("recipient_address") or "").strip()
+            subject = str(params.get("subject") or "").strip()
+            body = str(params.get("body") or "").strip()
+            if channel == "webhook":
+                ok, detail = await NotificationService.send_webhook(
+                    subject,
+                    body,
+                    payload={
+                        "recipient_name": recipient_name,
+                        "recipient_address": recipient_address,
+                        "source": "ask_beaker",
+                    },
+                    session=session,
+                )
+            elif channel == "email":
+                ok, detail = await NotificationService.send_email(
+                    recipient_address,
+                    subject,
+                    body,
+                    session=session,
+                )
+            else:
+                raise AssistantActionError(f"Unsupported message channel: {channel}")
+            if not ok:
+                raise AssistantActionError(f"Failed to send {channel}: {detail}")
+            return {
+                "ok": True,
+                "action_type": action_type,
+                "channel": channel,
+                "message": f"Sent {channel} message '{subject}' ({detail}).",
+            }
+
         if action_type == "mcp_call_tool":
             server_slug = str(params.get("server_slug") or "").strip()
             raw_tool_name = str(params.get("tool_name") or "").strip()
@@ -1893,7 +2013,7 @@ class AssistantService:
             "- Always query tools (`search_inventory`, `get_location_contents`, `check_project_bom`, "
             "`search_knowledge`, `get_beaker_help`, `find_matching_parts_for_spec`) instead of guessing stock levels, bin locations, or datasheet ratings.\n"
             "- Controlled action tools (`trigger_pick_by_light`, `add_to_restock_list`, `create_project_draft`, `propose_wiki_page`, "
-            "`propose_create_item`, `propose_update_item`, `propose_adjust_stock`) "
+            "`propose_create_item`, `propose_update_item`, `propose_adjust_stock`, `propose_send_message`) "
             "create confirmation buttons in the UI—never claim an action was already executed before the user confirms it.\n"
             "- If a tool result (`role: tool` or `[Already executed tool result ...]`) is already present in the conversation history, "
             "use that result directly to answer the user and do NOT call or propose the same tool again unless the user explicitly asks to re-run it.\n"

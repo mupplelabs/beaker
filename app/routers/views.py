@@ -5051,6 +5051,7 @@ async def _admin_context(
         allowed_tabs.append("users")
     if is_sys_admin:
         allowed_tabs.append("plugins")
+        allowed_tabs.append("notifications")
     if can_view_trash:
         allowed_tabs.append("trash")
 
@@ -5087,6 +5088,9 @@ async def _admin_context(
         "modules": "plugins",
         "domain-plugins": "plugins",
         "kicad": "plugins",
+        "notification": "notifications",
+        "smtp": "notifications",
+        "webhook": "notifications",
         "papierkorb": "trash",
         "audit": "trash",
         "audit-log": "trash",
@@ -5233,6 +5237,7 @@ async def _admin_context(
     spoolman_community_status = SpoolmanCommunitySyncService().get_status()
     bambu_profile_cache_status = BambuProfileCacheService().get_status()
     bambu_cfg = await SettingsService.get_effective_bambu_config(session)
+    notifications_cfg = await SettingsService.get_effective_notification_config(session)
     bambu_printers = await SettingsService.list_bambu_printer_views(session)
     from app.services.integrations.ams_sync_service import AmsSyncService
     from app.services.integrations.bambu_service import BambuService
@@ -5363,6 +5368,7 @@ async def _admin_context(
         ams_pending_events=ams_pending_events,
         ams_filament_spools=ams_filament_spools,
         ha_cfg=ha_cfg,
+        notifications_cfg=notifications_cfg,
         assistant_cfg=assistant_cfg,
         mcp_servers=mcp_servers,
         mcp_permission_choices=list(MCP_PERMISSION_CHOICES),
@@ -5628,6 +5634,167 @@ async def save_kiosk_settings_form(
         ctx = await _admin_context(request, session, current_user, tab="kiosk", saved="kiosk")
         return templates.TemplateResponse(request, "partials/admin_tab_kiosk.html", ctx)
     return RedirectResponse(url="/admin?tab=kiosk&saved=kiosk", status_code=303)
+
+
+@router.post("/admin/settings/notifications")
+async def save_notification_settings_form(
+    request: Request,
+    webhook_enabled: str | None = Form(default=None),
+    webhook_url: str = Form(default=""),
+    webhook_method: str = Form(default="POST"),
+    webhook_headers_json: str | None = Form(default=None),
+    clear_webhook_headers: str | None = Form(default=None),
+    smtp_enabled: str | None = Form(default=None),
+    smtp_host: str = Form(default=""),
+    smtp_port: int = Form(default=587),
+    smtp_security: str = Form(default="starttls"),
+    smtp_user: str = Form(default=""),
+    smtp_password: str | None = Form(default=None),
+    clear_smtp_password: str | None = Form(default=None),
+    smtp_from: str = Form(default=""),
+    on_low_stock: str | None = Form(default=None),
+    on_overdue_lending: str | None = Form(default=None),
+    on_ams_unknown_spool: str | None = Form(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+):
+    await SettingsService.save_notification_settings(
+        session,
+        webhook_enabled=(webhook_enabled == "true"),
+        webhook_url=webhook_url,
+        webhook_method=webhook_method,
+        webhook_headers_json=webhook_headers_json,
+        clear_webhook_headers=(clear_webhook_headers == "true"),
+        smtp_enabled=(smtp_enabled == "true"),
+        smtp_host=smtp_host,
+        smtp_port=smtp_port,
+        smtp_security=smtp_security,
+        smtp_user=smtp_user,
+        smtp_password=smtp_password,
+        clear_smtp_password=(clear_smtp_password == "true"),
+        smtp_from=smtp_from,
+        on_low_stock=(on_low_stock == "true"),
+        on_overdue_lending=(on_overdue_lending == "true"),
+        on_ams_unknown_spool=(on_ams_unknown_spool == "true"),
+        user_id=current_user.id,
+    )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="notifications", saved="notifications"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_notifications.html", ctx)
+    return RedirectResponse(url="/admin?tab=notifications&saved=notifications", status_code=303)
+
+
+@router.post("/admin/notifications/test-webhook", response_class=HTMLResponse)
+async def test_notification_webhook(
+    request: Request,
+    webhook_url: str = Form(default=""),
+    webhook_method: str = Form(default="POST"),
+    webhook_headers_json: str | None = Form(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> HTMLResponse:
+    from app.services.notifications import NotificationService
+    from app.services.settings_service import SECRET_MASK, EffectiveNotificationConfig
+
+    stored = await SettingsService.get_effective_notification_config(session)
+    eff_headers = stored.webhook_headers_json
+    if webhook_headers_json is not None and webhook_headers_json.strip() not in ("", SECRET_MASK):
+        eff_headers = webhook_headers_json.strip()
+    test_cfg = EffectiveNotificationConfig(
+        webhook_enabled=True,
+        webhook_url=(webhook_url or stored.webhook_url).strip(),
+        webhook_method="GET" if str(webhook_method).strip().upper() == "GET" else "POST",
+        webhook_headers_json=eff_headers,
+        has_webhook_headers=bool(eff_headers.strip()),
+        masked_webhook_headers=SECRET_MASK if eff_headers.strip() else "",
+        smtp_enabled=stored.smtp_enabled,
+        smtp_host=stored.smtp_host,
+        smtp_port=stored.smtp_port,
+        smtp_security=stored.smtp_security,
+        smtp_user=stored.smtp_user,
+        smtp_password=stored.smtp_password,
+        has_smtp_password=stored.has_smtp_password,
+        masked_smtp_password=stored.masked_smtp_password,
+        smtp_from=stored.smtp_from,
+        on_low_stock=stored.on_low_stock,
+        on_overdue_lending=stored.on_overdue_lending,
+        on_ams_unknown_spool=stored.on_ams_unknown_spool,
+    )
+    ok, detail = await NotificationService.send_webhook(
+        "BEAKER Test Notification",
+        "This is a test webhook from BEAKER /admin.",
+        payload={"source": "admin_test"},
+        cfg=test_cfg,
+        ignore_enabled=True,
+    )
+    ctx = await _admin_context(request, session, current_user, tab="notifications")
+    ctx["notif_test_result"] = {
+        "ok": ok,
+        "message": f"Webhook OK ({detail})" if ok else f"Webhook error: {detail}",
+    }
+    return templates.TemplateResponse(request, "partials/admin_tab_notifications.html", ctx)
+
+
+@router.post("/admin/notifications/test-email", response_class=HTMLResponse)
+async def test_notification_email(
+    request: Request,
+    smtp_host: str = Form(default=""),
+    smtp_port: int = Form(default=587),
+    smtp_security: str = Form(default="starttls"),
+    smtp_user: str = Form(default=""),
+    smtp_password: str | None = Form(default=None),
+    smtp_from: str = Form(default=""),
+    test_email_to: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> HTMLResponse:
+    from app.services.notifications import NotificationService
+    from app.services.settings_service import SECRET_MASK, EffectiveNotificationConfig
+
+    stored = await SettingsService.get_effective_notification_config(session)
+    eff_pw = stored.smtp_password
+    if smtp_password is not None and smtp_password.strip() not in ("", SECRET_MASK):
+        eff_pw = smtp_password.strip()
+    clean_sec = str(smtp_security or stored.smtp_security or "starttls").strip().lower()
+    if clean_sec not in ("starttls", "ssl", "none"):
+        clean_sec = "starttls"
+    test_cfg = EffectiveNotificationConfig(
+        webhook_enabled=stored.webhook_enabled,
+        webhook_url=stored.webhook_url,
+        webhook_method=stored.webhook_method,
+        webhook_headers_json=stored.webhook_headers_json,
+        has_webhook_headers=stored.has_webhook_headers,
+        masked_webhook_headers=stored.masked_webhook_headers,
+        smtp_enabled=True,
+        smtp_host=(smtp_host or stored.smtp_host).strip(),
+        smtp_port=int(smtp_port or stored.smtp_port or 587),
+        smtp_security=clean_sec,  # type: ignore[arg-type]
+        smtp_user=(smtp_user or stored.smtp_user).strip(),
+        smtp_password=eff_pw,
+        has_smtp_password=bool(eff_pw),
+        masked_smtp_password=SECRET_MASK if eff_pw else "",
+        smtp_from=(smtp_from or stored.smtp_from).strip(),
+        on_low_stock=stored.on_low_stock,
+        on_overdue_lending=stored.on_overdue_lending,
+        on_ams_unknown_spool=stored.on_ams_unknown_spool,
+    )
+    target = (test_email_to or "").strip() or (getattr(current_user.user, "email", None) or "")
+    ok, detail = await NotificationService.send_email(
+        target,
+        "BEAKER Test Email",
+        "This is a test email from BEAKER /admin.",
+        cfg=test_cfg,
+        ignore_enabled=True,
+    )
+    ctx = await _admin_context(request, session, current_user, tab="notifications")
+    ctx["test_email_to"] = target
+    ctx["notif_test_result"] = {
+        "ok": ok,
+        "message": f"Email OK ({detail})" if ok else f"Email error: {detail}",
+    }
+    return templates.TemplateResponse(request, "partials/admin_tab_notifications.html", ctx)
 
 
 @router.post("/admin/settings/appearance")

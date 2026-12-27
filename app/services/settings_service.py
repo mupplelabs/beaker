@@ -72,6 +72,8 @@ SECRET_SETTING_KEYS = frozenset(
         "HA_WEBHOOK_SECRET",
         "literature.google_books_api_key",
         "GOOGLE_BOOKS_API_KEY",
+        "notifications.webhook_headers_json",
+        "notifications.smtp_password",
     }
 )
 
@@ -201,6 +203,20 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "assistant.web_search_enabled",
         "assistant.searxng_url",
         "WEB_SEARCH_ENABLED",
+        "notifications.webhook_enabled",
+        "notifications.webhook_url",
+        "notifications.webhook_method",
+        "notifications.webhook_headers_json",
+        "notifications.smtp_enabled",
+        "notifications.smtp_host",
+        "notifications.smtp_port",
+        "notifications.smtp_security",
+        "notifications.smtp_user",
+        "notifications.smtp_password",
+        "notifications.smtp_from",
+        "notifications.on_low_stock",
+        "notifications.on_overdue_lending",
+        "notifications.on_ams_unknown_spool",
     }
 )
 
@@ -424,6 +440,36 @@ class EffectiveLiteratureConfig:
 class EffectiveFilamentConfig:
     openfilamentdb_enabled: bool
     spoolman_community_enabled: bool = False
+
+
+@dataclass
+class EffectiveNotificationConfig:
+    webhook_enabled: bool
+    webhook_url: str
+    webhook_method: Literal["POST", "GET"]
+    webhook_headers_json: str
+    has_webhook_headers: bool
+    masked_webhook_headers: str
+    smtp_enabled: bool
+    smtp_host: str
+    smtp_port: int
+    smtp_security: Literal["starttls", "ssl", "none"]
+    smtp_user: str
+    smtp_password: str
+    has_smtp_password: bool
+    masked_smtp_password: str
+    smtp_from: str
+    on_low_stock: bool
+    on_overdue_lending: bool
+    on_ams_unknown_spool: bool
+
+    @property
+    def has_webhook(self) -> bool:
+        return bool(self.webhook_enabled and self.webhook_url.strip())
+
+    @property
+    def has_smtp(self) -> bool:
+        return bool(self.smtp_enabled and self.smtp_host.strip() and self.smtp_from.strip())
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -2094,6 +2140,152 @@ class SettingsService:
 
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_ha_config(session)
+
+    @classmethod
+    async def get_effective_notification_config(
+        cls, session: AsyncSession
+    ) -> EffectiveNotificationConfig:
+        rows = await cls.get_all_db_rows(session)
+        webhook_enabled = (
+            cls._coerce_bool(rows["notifications.webhook_enabled"].value_json, False)
+            if "notifications.webhook_enabled" in rows
+            else False
+        )
+        webhook_url = cls._pick_setting_str(rows, ("notifications.webhook_url",), "").strip()
+        raw_method = cls._pick_setting_str(rows, ("notifications.webhook_method",), "POST").strip().upper()
+        webhook_method: Literal["POST", "GET"] = "GET" if raw_method == "GET" else "POST"
+        webhook_headers = cls._pick_setting_str(rows, ("notifications.webhook_headers_json",), "")
+
+        smtp_enabled = (
+            cls._coerce_bool(rows["notifications.smtp_enabled"].value_json, False)
+            if "notifications.smtp_enabled" in rows
+            else False
+        )
+        smtp_host = cls._pick_setting_str(rows, ("notifications.smtp_host",), "").strip()
+        raw_port = rows["notifications.smtp_port"].value_json if "notifications.smtp_port" in rows else 587
+        try:
+            smtp_port = max(1, min(65535, int(raw_port)))
+        except (TypeError, ValueError):
+            smtp_port = 587
+        raw_sec = cls._pick_setting_str(rows, ("notifications.smtp_security",), "starttls").strip().lower()
+        smtp_security: Literal["starttls", "ssl", "none"] = (
+            raw_sec if raw_sec in ("starttls", "ssl", "none") else "starttls"  # type: ignore[assignment]
+        )
+        smtp_user = cls._pick_setting_str(rows, ("notifications.smtp_user",), "").strip()
+        smtp_password = cls._pick_setting_str(rows, ("notifications.smtp_password",), "")
+        smtp_from = cls._pick_setting_str(rows, ("notifications.smtp_from",), "").strip()
+
+        on_low_stock = (
+            cls._coerce_bool(rows["notifications.on_low_stock"].value_json, False)
+            if "notifications.on_low_stock" in rows
+            else False
+        )
+        on_overdue_lending = (
+            cls._coerce_bool(rows["notifications.on_overdue_lending"].value_json, False)
+            if "notifications.on_overdue_lending" in rows
+            else False
+        )
+        on_ams_unknown_spool = (
+            cls._coerce_bool(rows["notifications.on_ams_unknown_spool"].value_json, False)
+            if "notifications.on_ams_unknown_spool" in rows
+            else False
+        )
+
+        return EffectiveNotificationConfig(
+            webhook_enabled=webhook_enabled,
+            webhook_url=webhook_url,
+            webhook_method=webhook_method,
+            webhook_headers_json=webhook_headers,
+            has_webhook_headers=bool(webhook_headers.strip()),
+            masked_webhook_headers=SECRET_MASK if webhook_headers.strip() else "",
+            smtp_enabled=smtp_enabled,
+            smtp_host=smtp_host,
+            smtp_port=smtp_port,
+            smtp_security=smtp_security,
+            smtp_user=smtp_user,
+            smtp_password=smtp_password,
+            has_smtp_password=bool(smtp_password),
+            masked_smtp_password=SECRET_MASK if smtp_password else "",
+            smtp_from=smtp_from,
+            on_low_stock=on_low_stock,
+            on_overdue_lending=on_overdue_lending,
+            on_ams_unknown_spool=on_ams_unknown_spool,
+        )
+
+    @classmethod
+    async def save_notification_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        webhook_enabled: bool = False,
+        webhook_url: str = "",
+        webhook_method: str = "POST",
+        webhook_headers_json: str | None = None,
+        clear_webhook_headers: bool = False,
+        smtp_enabled: bool = False,
+        smtp_host: str = "",
+        smtp_port: int = 587,
+        smtp_security: str = "starttls",
+        smtp_user: str = "",
+        smtp_password: str | None = None,
+        clear_smtp_password: bool = False,
+        smtp_from: str = "",
+        on_low_stock: bool = False,
+        on_overdue_lending: bool = False,
+        on_ams_unknown_spool: bool = False,
+        user_id: int | None = None,
+    ) -> EffectiveNotificationConfig:
+        existing = await cls.get_effective_notification_config(session)
+        clean_method = "GET" if str(webhook_method or "").strip().upper() == "GET" else "POST"
+        clean_sec = str(smtp_security or "starttls").strip().lower()
+        if clean_sec not in ("starttls", "ssl", "none"):
+            clean_sec = "starttls"
+        try:
+            clean_port = max(1, min(65535, int(smtp_port or 587)))
+        except (TypeError, ValueError):
+            clean_port = 587
+
+        updates: dict[str, Any] = {
+            "notifications.webhook_enabled": bool(webhook_enabled),
+            "notifications.webhook_url": (webhook_url or "").strip()[:1024],
+            "notifications.webhook_method": clean_method,
+            "notifications.smtp_enabled": bool(smtp_enabled),
+            "notifications.smtp_host": (smtp_host or "").strip()[:255],
+            "notifications.smtp_port": clean_port,
+            "notifications.smtp_security": clean_sec,
+            "notifications.smtp_user": (smtp_user or "").strip()[:255],
+            "notifications.smtp_from": (smtp_from or "").strip()[:255],
+            "notifications.on_low_stock": bool(on_low_stock),
+            "notifications.on_overdue_lending": bool(on_overdue_lending),
+            "notifications.on_ams_unknown_spool": bool(on_ams_unknown_spool),
+        }
+
+        if clear_webhook_headers:
+            updates["notifications.webhook_headers_json"] = ""
+        elif webhook_headers_json is not None and webhook_headers_json.strip() != "":
+            submitted_hdr = webhook_headers_json.strip()
+            if submitted_hdr == SECRET_MASK:
+                if existing.has_webhook_headers:
+                    updates["notifications.webhook_headers_json"] = existing.webhook_headers_json
+            else:
+                updates["notifications.webhook_headers_json"] = submitted_hdr
+        elif existing.has_webhook_headers:
+            updates["notifications.webhook_headers_json"] = existing.webhook_headers_json
+
+        if clear_smtp_password:
+            updates["notifications.smtp_password"] = ""
+        elif smtp_password is not None and smtp_password.strip() != "":
+            submitted_pw = smtp_password.strip()
+            if submitted_pw == SECRET_MASK:
+                if existing.has_smtp_password:
+                    updates["notifications.smtp_password"] = existing.smtp_password
+            else:
+                updates["notifications.smtp_password"] = submitted_pw
+        elif existing.has_smtp_password:
+            updates["notifications.smtp_password"] = existing.smtp_password
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_notification_config(session)
 
     @classmethod
     async def get_effective_assistant_config(cls, session: AsyncSession) -> EffectiveAssistantConfig:
