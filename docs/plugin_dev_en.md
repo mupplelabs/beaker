@@ -9,7 +9,7 @@ tags:
   - tools
   - widgets
   - guide
-updated_at: "2026-12-26T19:30:00+00:00"
+updated_at: "2026-12-27T01:20:00+00:00"
 ---
 
 # Custom Plugins, Tools & Widgets Developer Guide
@@ -81,10 +81,12 @@ views:
     subline_attrs: [cas_number]  # Extra attributes shown below item name
 ```
 
-#### Row Actions (`actions`)
+#### Row Actions (`actions` & `list_view`)
 ```yaml
 actions:
   item_row: [stock_adjust, detail, qr]   # Also supports: rating
+list_view:
+  inline_actions: [stock_adjust]         # Actions rendered inline in compact list rows (e.g. [lending, rating])
 ```
 
 #### Stock Tracking (`tracking`)
@@ -156,6 +158,8 @@ attributes:
     type: number
     unit: "ml"
     example: "500"
+    searchable: false                    # Exclude from full-text search (default: true)
+    normalizers: [strip_hyphens]         # Optional: strip_hyphens | compact_whitespace
 ```
 
 #### Quick Filters (`quick_filters`)
@@ -174,6 +178,33 @@ quick_filters:
         mode: exact                      # token (default) | exact | contains | regex
 ```
 `match` also supports `category_slug` and `lending_status` (`on_shelf` | `lent_out`).
+
+#### Search, Sorting & Toolbar (`search`)
+Configures the 1-row inventory toolbar, status/rating filters, facets, and allowed sort orders:
+```yaml
+search:
+  label: "Search"
+  label_key: inventory_filters.search_label_lab_chemicals
+  placeholder: "Search formula, CAS, name..."
+  placeholder_key: inventory_filters.search_placeholder_lab_chemicals
+  status_filter:
+    mode: low_stock                      # low_stock | borrowed | attribute | hidden
+    # For mode: attribute:
+    # attribute: hazard_class
+    # value: "Flammable"
+    # label: "Flammable only"
+  rating_filter: false                   # Override minimum-rating filter visibility
+  default_sort: updated_desc
+  sort_options:                          # Subset of: updated_desc, name_asc, name_desc, quantity_asc, quantity_desc, rating_desc, rating_asc
+    - updated_desc
+    - name_asc
+    - name_desc
+    - quantity_asc
+    - quantity_desc
+  facets:
+    location: true                       # Show/hide location facet filter
+    category: true                       # Show/hide category facet filter
+```
 
 #### Plugin Settings (`settings`)
 Exposed automatically in the Admin UI for this domain:

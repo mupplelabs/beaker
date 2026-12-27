@@ -213,11 +213,12 @@
           {% endif %}
         </div>
       {% endif %}
-      {% if is_static_guide and wiki_guide_sections %}
+      {% set toc_sections = active_guide_sections if (active_guide_sections is defined and active_guide_sections) else wiki_guide_sections %}
+      {% if is_static_guide and toc_sections %}
         <nav class="wiki-guide-toc" aria-label="{{ t('wiki.toc_heading') }}" data-testid="wiki-guide-toc">
           <div class="wiki-guide-toc-label mono">{{ t("wiki.toc_heading") }}</div>
           <div class="wiki-guide-toc-links">
-            {% for sec in wiki_guide_sections %}
+            {% for sec in toc_sections %}
               <a href="#{{ sec.anchor }}" class="wiki-guide-chapter-pill">
                 <span>{{ sec.title }}</span>
               </a>

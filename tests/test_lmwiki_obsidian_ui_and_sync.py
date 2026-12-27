@@ -653,6 +653,11 @@ async def test_plugin_dev_guides_served_and_indexed(wiki_client: AsyncClient) ->
     assert "Custom Plugins, Tools &amp; Widgets Developer Guide" in en_resp.text
     assert "http_json" in en_resp.text
     assert "provider.py" in en_resp.text
+    toc_start = en_resp.text.index('data-testid="wiki-guide-toc"')
+    toc_end = en_resp.text.index("</nav>", toc_start)
+    toc_html = en_resp.text[toc_start:toc_end]
+    assert "1. Custom Domain Plugins" in toc_html
+    assert "Workflow Dashboard" not in toc_html
 
     search_resp = await wiki_client.get("/wiki?q=http_json")
     assert search_resp.status_code == 200

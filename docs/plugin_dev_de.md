@@ -9,7 +9,7 @@ tags:
   - tools
   - widgets
   - anleitung
-updated_at: "2026-12-26T19:30:00+00:00"
+updated_at: "2026-12-27T01:20:00+00:00"
 ---
 
 # Entwicklerhandbuch: Custom Plugins, Tools & Widgets
@@ -81,10 +81,12 @@ views:
     subline_attrs: [cas_number]  # Zusätzliche Attribute unter dem Artikelnamen
 ```
 
-#### Zeilen-Aktionen (`actions`)
+#### Zeilen-Aktionen (`actions` & `list_view`)
 ```yaml
 actions:
   item_row: [stock_adjust, detail, qr]   # Unterstützt außerdem: rating
+list_view:
+  inline_actions: [stock_adjust]         # Aktionen direkt in der kompakten Listen-Zeile (z. B. [lending, rating])
 ```
 
 #### Bestandsführung (`tracking`)
@@ -156,6 +158,8 @@ attributes:
     type: number
     unit: "ml"
     example: "500"
+    searchable: false                    # Von der Volltextsuche ausschließen (Standard: true)
+    normalizers: [strip_hyphens]         # Optional: strip_hyphens | compact_whitespace
 ```
 
 #### Schnellfilter (`quick_filters`)
@@ -174,6 +178,33 @@ quick_filters:
         mode: exact                      # token (Standard) | exact | contains | regex
 ```
 `match` unterstützt außerdem `category_slug` und `lending_status` (`on_shelf` | `lent_out`).
+
+#### Suche, Sortierung & Toolbar (`search`)
+Konfiguriert die einzeilige Inventar-Toolbar, Status-/Bewertungsfilter, Facetten und erlaubte Sortierungen:
+```yaml
+search:
+  label: "Suche"
+  label_key: inventory_filters.search_label_lab_chemicals
+  placeholder: "Suche nach Formel, CAS, Name..."
+  placeholder_key: inventory_filters.search_placeholder_lab_chemicals
+  status_filter:
+    mode: low_stock                      # low_stock | borrowed | attribute | hidden
+    # Bei mode: attribute:
+    # attribute: hazard_class
+    # value: "Flammable"
+    # label: "Nur entzündlich"
+  rating_filter: false                   # Sichtbarkeit des Mindestbewertungs-Filters überschreiben
+  default_sort: updated_desc
+  sort_options:                          # Auswahl aus: updated_desc, name_asc, name_desc, quantity_asc, quantity_desc, rating_desc, rating_asc
+    - updated_desc
+    - name_asc
+    - name_desc
+    - quantity_asc
+    - quantity_desc
+  facets:
+    location: true                       # Standort-Filter ein-/ausblenden
+    category: true                       # Kategorie-Filter ein-/ausblenden
+```
 
 #### Plugin-Einstellungen (`settings`)
 Werden automatisch im Admin-Bereich für die Domäne angezeigt:

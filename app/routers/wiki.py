@@ -714,6 +714,9 @@ async def wiki_static_guide_view(
     sidebar_state = await _build_wiki_sidebar_state(
         session, current_user=current_user, q=q, locale=locale
     )
+    active_guide_sections = (
+        [] if is_stale_missing else WikiIndexService.extract_guide_sections(doc.slug)
+    )
 
     ctx = await _base_context(
         request,
@@ -730,6 +733,7 @@ async def wiki_static_guide_view(
         active_doc=doc,
         is_static_guide=True,
         is_stale_missing=is_stale_missing,
+        active_guide_sections=active_guide_sections,
         rendered_html=rendered_html,
         entity_cards=entity_cards,
         backlinks=[],
