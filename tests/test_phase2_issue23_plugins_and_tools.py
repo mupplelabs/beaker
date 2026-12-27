@@ -334,6 +334,9 @@ async def test_custom_user_tools_reload_rbac_and_contextual_drawer(client: Async
     assert 'x-data="resistorCalculator"' in dash_html
     assert "Metric Tap Drill Chart" in dash_html
     assert "2.5 mm" in dash_html
+    assert 'id="wb-tab-pcb_inspector"' in dash_html
+    assert 'data-wb-mobile="false"' in dash_html
+    assert "wb-desktop-only" in dash_html
 
     # 3. Verify Contextual Tools in Item Detail Drawer for a Resistor vs Microcontroller
     async with session_factory() as session:

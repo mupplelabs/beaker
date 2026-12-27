@@ -14,6 +14,7 @@
   role="dialog"
   aria-modal="true"
   aria-labelledby="workbench-tools-drawer-title"
+  tabindex="-1"
   x-show="toolsDrawerOpen"
   x-cloak
   x-transition:enter="transition ease-out duration-150"
@@ -25,7 +26,7 @@
         {{ icon("toolbox", size=18) }}
         <span>{{ t("workbench.drawer_title") }}</span>
       </h2>
-      <p style="margin: 2px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
+      <p class="wb-drawer-subtitle" style="margin: 2px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
         {{ t("workbench.drawer_subtitle") }}
       </p>
     </div>
@@ -52,7 +53,8 @@
                     role="tab"
                     id="wb-tab-{{ tool.id }}"
                     aria-controls="wb-panel-{{ tool.id }}"
-                    class="wb-tool-tab"
+                    class="wb-tool-tab{% if tool.mobile is defined and not tool.mobile %} wb-desktop-only{% endif %}"
+                    data-wb-mobile="{{ 'false' if (tool.mobile is defined and not tool.mobile) else 'true' }}"
                     :class="{ 'is-active': activeWorkbenchToolId === '{{ tool.id }}' }"
                     :aria-selected="activeWorkbenchToolId === '{{ tool.id }}' ? 'true' : 'false'"
                     @click="activeWorkbenchToolId = '{{ tool.id }}'"
@@ -94,6 +96,7 @@
               id="wb-panel-{{ tool.id }}"
               role="tabpanel"
               aria-labelledby="wb-tab-{{ tool.id }}"
+              {% if tool.mobile is defined and not tool.mobile %}class="wb-desktop-only"{% endif %}
               x-show="activeWorkbenchToolId === '{{ tool.id }}'"
               {% if not loop.first %}x-cloak{% endif %}
             >
@@ -226,7 +229,7 @@
         </div>
       {% endif %}
 
-      <div class="drawer-sticky-footer">
+      <div class="drawer-sticky-footer wb-drawer-footer">
         <span class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">
           IEC 60062 / 60063 · E12 / E24 / E96
         </span>

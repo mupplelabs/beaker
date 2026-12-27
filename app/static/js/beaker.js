@@ -1754,6 +1754,19 @@ document.addEventListener("alpine:init", () => {
       if (typeof this.$watch === "function") {
         this.$watch("itemDrawerOpen", (isOpen) => {
           if (!isOpen && window.BeakerPickByLight) window.BeakerPickByLight.release("drawer");
+          this.syncDrawerScrollLock();
+        });
+        this.$watch("toolsDrawerOpen", () => this.syncDrawerScrollLock());
+        this.$watch("assistantDrawerOpen", () => this.syncDrawerScrollLock());
+        this.$watch("mobileOmniOpen", () => this.syncDrawerScrollLock());
+        this.$watch("activeWorkbenchToolId", (toolId) => {
+          if (!toolId) return;
+          this.$nextTick(() => {
+            const tab = document.getElementById(`wb-tab-${toolId}`);
+            if (tab && typeof tab.scrollIntoView === "function") {
+              tab.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
+            }
+          });
         });
       }
 
@@ -1906,9 +1919,29 @@ document.addEventListener("alpine:init", () => {
       this.omniOpen = false;
     },
 
+    syncDrawerScrollLock() {
+      const anyOpen = Boolean(
+        this.toolsDrawerOpen ||
+        this.assistantDrawerOpen ||
+        this.itemDrawerOpen ||
+        this.mobileOmniOpen
+      );
+      document.documentElement.classList.toggle("drawer-open", anyOpen);
+      document.body.classList.toggle("drawer-open", anyOpen);
+    },
+
     openToolsDrawer(toolId = null) {
       if (toolId && typeof toolId === "string") {
         this.activeWorkbenchToolId = toolId;
+      }
+      if (typeof window !== "undefined" && window.innerWidth <= 767) {
+        const activeTab = document.getElementById(`wb-tab-${this.activeWorkbenchToolId}`);
+        if (activeTab && activeTab.dataset.wbMobile === "false") {
+          const fallbackTab = document.querySelector("#workbench-tools-drawer .wb-tool-tab[data-wb-mobile='true']");
+          if (fallbackTab && fallbackTab.id && fallbackTab.id.startsWith("wb-tab-")) {
+            this.activeWorkbenchToolId = fallbackTab.id.slice("wb-tab-".length);
+          }
+        }
       }
       this.assistantDrawerOpen = false;
       this.itemDrawerOpen = false;
@@ -1916,6 +1949,19 @@ document.addEventListener("alpine:init", () => {
       this.omniOpen = false;
       this.mobileOmniOpen = false;
       this.toolsDrawerOpen = true;
+      this.syncDrawerScrollLock();
+      if (typeof this.$nextTick === "function") {
+        this.$nextTick(() => {
+          const drawer = document.getElementById("workbench-tools-drawer");
+          if (drawer) {
+            drawer.focus({ preventScroll: true });
+          }
+          const tab = document.getElementById(`wb-tab-${this.activeWorkbenchToolId}`);
+          if (tab && typeof tab.scrollIntoView === "function") {
+            tab.scrollIntoView({ inline: "nearest", block: "nearest" });
+          }
+        });
+      }
       if (typeof window !== "undefined" && typeof window.beakerEnsureAssistantHistory === "function") {
         window.beakerEnsureAssistantHistory();
       }

@@ -69,6 +69,7 @@ class ToolBundle:
     bundle_dir: Path
     is_custom: bool = False
     order: int = 100
+    mobile: bool = True
     context_categories: tuple[str, ...] = field(default_factory=tuple)
     permissions: tuple[str, ...] = field(default_factory=lambda: ("item:read",))
     widget_path: Path | None = None
@@ -238,6 +239,8 @@ class ToolLoaderService:
 
             icon = resolve_icon_name(str(raw.get("icon") or "calculator"))
             order = int(raw.get("order") or (200 if is_custom else 100))
+            mobile_raw = raw.get("mobile")
+            mobile = True if mobile_raw is None else bool(mobile_raw)
             description = str(raw.get("description") or "").strip()
             name_key = str(raw["name_key"]).strip() if raw.get("name_key") else None
             description_key = (
@@ -304,6 +307,7 @@ class ToolLoaderService:
                 bundle_dir=bundle_dir,
                 is_custom=is_custom,
                 order=order,
+                mobile=mobile,
                 context_categories=ctx_cats,
                 permissions=perms,
                 widget_path=widget_path,
@@ -449,6 +453,7 @@ class ToolLoaderService:
                     "icon": bundle.icon,
                     "mode": bundle.mode,
                     "is_custom": bundle.is_custom,
+                    "mobile": bundle.mobile,
                     "context_categories": list(bundle.context_categories),
                     "permissions": list(bundle.permissions),
                     "widget_html": widget_html,

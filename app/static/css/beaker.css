@@ -3489,6 +3489,8 @@ body.kiosk-mode .btn-stepper {
   background: rgba(2, 6, 23, 0.75);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 .slide-drawer {
@@ -3553,6 +3555,8 @@ body.kiosk-mode .btn-stepper {
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   scrollbar-gutter: stable;
   padding: 16px 18px;
 }
@@ -7201,6 +7205,75 @@ details.inspector-accordion:not([open])::details-content {
 
   .drawer-sticky-footer {
     padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Lock background page scroll while any mobile bottom-sheet / overlay is open */
+  html.drawer-open,
+  body.drawer-open {
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
+
+  /* Compact Mobile Workbench Tools Bottom-Sheet */
+  #workbench-tools-drawer.slide-drawer-wide {
+    max-block-size: 92dvh;
+  }
+
+  #workbench-tools-drawer .slide-drawer-header {
+    padding: 16px 14px 10px;
+  }
+
+  #workbench-tools-drawer .wb-drawer-subtitle,
+  #workbench-tools-drawer .wb-drawer-footer,
+  #workbench-tools-drawer .wb-desktop-only {
+    display: none !important;
+  }
+
+  #workbench-tools-drawer .wb-tool-nav {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding: 8px 12px;
+  }
+
+  #workbench-tools-drawer .wb-tool-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  #workbench-tools-drawer .wb-domain-group,
+  #workbench-tools-drawer .wb-domain-pills {
+    display: contents;
+  }
+
+  #workbench-tools-drawer .wb-domain-label {
+    display: none;
+  }
+
+  #workbench-tools-drawer .wb-tool-tab {
+    flex-shrink: 0;
+    white-space: nowrap;
+    min-block-size: 40px;
+    padding: 6px 11px;
+    font-size: 0.78rem;
+  }
+
+  #workbench-tools-drawer .drawer-detail-scroll {
+    padding: 12px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  #workbench-tools-drawer .wb-active-tool-meta {
+    padding: 0 0 8px;
+    margin-bottom: 10px;
+  }
+
+  #workbench-tools-drawer .wb-active-tool-meta p {
+    display: none;
   }
 
   /* Stacked Capture Inspector (~42vh Top Image Panel + Bottom Inspector + Sticky Bottom-0 Footer) */

@@ -7,6 +7,7 @@ domain: electronics
 icon: cpu
 mode: python
 order: 45
+mobile: false
 context_categories:
   - Development Boards & Modules
   - Entwicklungsboards & Module
