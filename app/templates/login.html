@@ -58,6 +58,50 @@
         </div>
       {% endif %}
 
+      {% if mfa_token %}
+      <form
+        action="/auth/login/mfa"
+        method="POST"
+        class="auth-form-stack"
+        data-testid="login-mfa-form"
+        x-data="{ submitting: false }"
+        @submit="submitting = true"
+      >
+        <input type="hidden" name="mfa_token" value="{{ mfa_token }}">
+        <p class="field-hint" style="margin: 0;">
+          <strong>{{ mfa_username }}</strong> — {{ t("auth.mfa_subtitle") }}
+        </p>
+        <div class="field-group">
+          <label for="login-mfa-code">{{ t("auth.mfa_code_label") }}</label>
+          <input
+            type="text"
+            id="login-mfa-code"
+            name="mfa_code"
+            class="mono"
+            required
+            autofocus
+            autocomplete="one-time-code"
+            placeholder="{{ t('auth.mfa_code_placeholder') }}"
+          >
+        </div>
+        <div class="auth-submit-row" style="display: flex; gap: 10px; flex-wrap: wrap;">
+          <button
+            type="submit"
+            id="login-mfa-submit-btn"
+            data-testid="login-mfa-submit-btn"
+            class="btn btn-primary auth-primary-cta"
+            :disabled="submitting"
+          >
+            <span class="spinner" x-show="submitting" x-cloak aria-hidden="true"></span>
+            {{ icon("shield", size=17) }}
+            <span>{{ t("auth.mfa_submit_btn") }}</span>
+          </button>
+          <a href="/login?next={{ next_url | urlencode }}" class="btn" style="min-block-size: var(--touch-min); display: inline-flex; align-items: center;">
+            {{ t("auth.mfa_back_btn") }}
+          </a>
+        </div>
+      </form>
+      {% else %}
       <form
         action="/auth/login"
         method="POST"
@@ -135,6 +179,7 @@
           </div>
         {% endif %}
       </form>
+      {% endif %}
     </div>
 
     <!-- Panel 2: Touch-Optimized 4–6 Digit Kiosk PIN Pad (>=56x56px buttons) -->

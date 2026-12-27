@@ -5018,6 +5018,8 @@ async def _admin_context(
     open_create_role_modal: bool = False,
     edit_user_id: int | None = None,
     open_role_id: int | None = None,
+    reset_link_user_id: int | None = None,
+    reset_link_url: str = "",
     trash_domain: str = "",
     trash_bulk_summary: str = "",
 ) -> dict[str, Any]:
@@ -5393,6 +5395,8 @@ async def _admin_context(
         open_create_role_modal=open_create_role_modal,
         edit_user_id=edit_user_id,
         open_role_id=open_role_id,
+        reset_link_user_id=reset_link_user_id,
+        reset_link_url=reset_link_url,
         can_view_trash=can_view_trash,
         trash_items=trash_items,
         audit_logs=audit_logs,
@@ -6420,6 +6424,31 @@ async def login_password_form(
         )
         return templates.TemplateResponse(request, "login.html", ctx, status_code=401)
 
+    if auth_ctx.user.mfa_enabled and auth_ctx.user.totp_secret:
+        mfa_token = AuthService.create_mfa_challenge_token(
+            user_id=auth_ctx.user.id,
+            username=auth_ctx.username,
+            kiosk_session=is_kiosk,
+            next_url=safe_next,
+        )
+        oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            next_url=safe_next,
+            auth_tab="password",
+            form_username=auth_ctx.username,
+            login_error="",
+            pin_error="",
+            mfa_token=mfa_token,
+            mfa_username=auth_ctx.username,
+            oidc_cfg=oidc_cfg,
+            oidc_enabled=bool(get_settings().auth_mode == "oidc" or oidc_cfg.is_configured),
+        )
+        return templates.TemplateResponse(request, "login.html", ctx)
+
     redirect = RedirectResponse(url=safe_next, status_code=303)
     AuthService.set_session_cookie(
         redirect,
@@ -6428,6 +6457,196 @@ async def login_password_form(
         kiosk_session=is_kiosk,
     )
     return redirect
+
+
+@router.post("/auth/login/mfa")
+async def login_mfa_form(
+    request: Request,
+    mfa_token: str = Form(default=""),
+    mfa_code: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    if get_settings().auth_mode == "disabled":
+        return RedirectResponse(url="/", status_code=303)
+
+    locale = await _resolve_view_locale(request, session, current_user)
+    challenge = AuthService.verify_mfa_challenge_token(mfa_token)
+    if not challenge:
+        oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            next_url="/",
+            auth_tab="password",
+            form_username="",
+            login_error=get_i18n_service().translate("auth.mfa_challenge_expired", locale=locale),
+            pin_error="",
+            oidc_cfg=oidc_cfg,
+            oidc_enabled=bool(get_settings().auth_mode == "oidc" or oidc_cfg.is_configured),
+        )
+        return templates.TemplateResponse(request, "login.html", ctx, status_code=401)
+
+    safe_next = _safe_auth_next_url(str(challenge.get("next") or "/"), fallback="/")
+    from app.models import User
+
+    user = await session.get(User, int(challenge["uid"]))
+    if user is None or not user.is_active:
+        oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            next_url=safe_next,
+            auth_tab="password",
+            form_username="",
+            login_error=get_i18n_service().translate("auth.mfa_challenge_expired", locale=locale),
+            pin_error="",
+            oidc_cfg=oidc_cfg,
+            oidc_enabled=bool(get_settings().auth_mode == "oidc" or oidc_cfg.is_configured),
+        )
+        return templates.TemplateResponse(request, "login.html", ctx, status_code=401)
+
+    ok = await AuthService.verify_login_mfa(session, user=user, code=mfa_code)
+    if not ok:
+        oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            next_url=safe_next,
+            auth_tab="password",
+            form_username=user.username,
+            login_error=get_i18n_service().translate("auth.mfa_invalid_code", locale=locale),
+            pin_error="",
+            mfa_token=mfa_token,
+            mfa_username=user.username,
+            oidc_cfg=oidc_cfg,
+            oidc_enabled=bool(get_settings().auth_mode == "oidc" or oidc_cfg.is_configured),
+        )
+        return templates.TemplateResponse(request, "login.html", ctx, status_code=401)
+
+    redirect = RedirectResponse(url=safe_next, status_code=303)
+    AuthService.set_session_cookie(
+        redirect,
+        username=user.username,
+        auth_method="password",
+        kiosk_session=bool(challenge.get("k")),
+    )
+    return redirect
+
+
+@router.get("/reset-password", response_class=HTMLResponse)
+async def reset_password_view(
+    request: Request,
+    token: str = Query(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    validated = await AuthService.validate_password_reset_token(session, token)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="login",
+        token_valid=bool(validated),
+        reset_username=validated[1].username if validated else "",
+        reset_token=token,
+        reset_error="",
+        reset_success=False,
+    )
+    return templates.TemplateResponse(request, "reset_password.html", ctx)
+
+
+@router.post("/reset-password", response_class=HTMLResponse)
+async def reset_password_submit(
+    request: Request,
+    token: str = Form(default=""),
+    new_password: str = Form(default=""),
+    confirm_password: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    locale = await _resolve_view_locale(request, session, current_user)
+    validated = await AuthService.validate_password_reset_token(session, token)
+    if validated is None:
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            token_valid=False,
+            reset_username="",
+            reset_token="",
+            reset_error=get_i18n_service().translate("auth.reset_password_invalid", locale=locale),
+            reset_success=False,
+        )
+        return templates.TemplateResponse(request, "reset_password.html", ctx, status_code=400)
+
+    _, target_user = validated
+    if new_password != confirm_password:
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            token_valid=True,
+            reset_username=target_user.username,
+            reset_token=token,
+            reset_error=get_i18n_service().translate("auth.reset_password_mismatch", locale=locale),
+            reset_success=False,
+        )
+        return templates.TemplateResponse(request, "reset_password.html", ctx, status_code=400)
+
+    try:
+        await AuthService.consume_password_reset_token(
+            session,
+            raw_token=token,
+            new_password=new_password,
+        )
+    except InvalidCredentialsError:
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            token_valid=False,
+            reset_username="",
+            reset_token="",
+            reset_error=get_i18n_service().translate("auth.reset_password_invalid", locale=locale),
+            reset_success=False,
+        )
+        return templates.TemplateResponse(request, "reset_password.html", ctx, status_code=400)
+    except AuthError as exc:
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            token_valid=True,
+            reset_username=target_user.username,
+            reset_token=token,
+            reset_error=str(exc),
+            reset_success=False,
+        )
+        return templates.TemplateResponse(request, "reset_password.html", ctx, status_code=400)
+
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="login",
+        token_valid=False,
+        reset_username=target_user.username,
+        reset_token="",
+        reset_error="",
+        reset_success=True,
+    )
+    return templates.TemplateResponse(request, "reset_password.html", ctx)
 
 
 @router.post("/auth/pin")
@@ -6911,6 +7130,53 @@ async def update_admin_user_form(
     return RedirectResponse(url="/admin?tab=users&saved=user_updated", status_code=303)
 
 
+@router.post("/admin/users/{user_id}/reset-link")
+async def create_admin_user_reset_link_form(
+    user_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("user:manage", "system:admin")
+    ),
+) -> Response:
+    from urllib.parse import quote
+
+    try:
+        _, raw_token = await AuthService.create_password_reset_token(
+            session,
+            user_id=user_id,
+            ttl_hours=24,
+        )
+    except AuthError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="users",
+                error=str(exc),
+                edit_user_id=user_id,
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=users&error={quote(str(exc))}", status_code=303)
+
+    base = str(request.base_url).rstrip("/")
+    reset_url = f"{base}/reset-password?token={raw_token}"
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="users",
+            edit_user_id=user_id,
+            reset_link_user_id=user_id,
+            reset_link_url=reset_url,
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
+    return RedirectResponse(url="/admin?tab=users", status_code=303)
+
+
 @router.post("/admin/users/{user_id}/toggle-active")
 async def toggle_admin_user_active_form(
     user_id: int,
@@ -6949,6 +7215,53 @@ async def toggle_admin_user_active_form(
             users_html += f'\n<div id="admin-pane-roles" hx-swap-oob="innerHTML">{roles_html}</div>'
         return HTMLResponse(users_html)
     return RedirectResponse(url="/admin?tab=users&saved=user_updated", status_code=303)
+
+
+@router.post("/admin/users/{user_id}/reset-link")
+async def create_admin_user_reset_link_form(
+    user_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("user:manage", "system:admin")
+    ),
+) -> Response:
+    from urllib.parse import quote
+
+    try:
+        _, raw_token = await AuthService.create_password_reset_token(
+            session,
+            user_id=user_id,
+            ttl_hours=24,
+        )
+    except AuthError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="users",
+                error=str(exc),
+                edit_user_id=user_id,
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=users&error={quote(str(exc))}", status_code=303)
+
+    base = str(request.base_url).rstrip("/")
+    reset_url = f"{base}/reset-password?token={raw_token}"
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="users",
+            edit_user_id=user_id,
+            reset_link_user_id=user_id,
+            reset_link_url=reset_url,
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
+    return RedirectResponse(url="/admin?tab=users", status_code=303)
 
 
 @router.post("/admin/settings/oidc")

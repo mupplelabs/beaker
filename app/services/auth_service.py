@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
@@ -15,12 +16,14 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, Response, status
 import httpx
+import pyotp
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session
-from app.models import Role, User
+from app.models import PasswordResetToken, Role, User, utcnow
+from app.services.qr_service import QrService
 from app.services.settings_service import EffectiveOIDCConfig, SettingsService
 
 _password_hasher = PasswordHasher()
@@ -36,10 +39,12 @@ _GUEST_GUARD_EXEMPT_EXACT: frozenset[str] = frozenset(
     {
         "/login",
         "/auth/login",
+        "/auth/login/mfa",
         "/auth/pin",
         "/auth/rfid",
         "/auth/oidc/login",
         "/auth/oidc/callback",
+        "/reset-password",
         "/logout",
         "/auth/logout",
         "/setup",
@@ -1668,6 +1673,271 @@ class AuthService:
             kiosk_session=kiosk_session,
         )
         return ctx, next_url
+
+    # ------------------------------------------------------------------
+    # TOTP MFA & Password Reset Tokens
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def generate_totp_secret() -> str:
+        return pyotp.random_base32()
+
+    @staticmethod
+    def build_totp_uri(secret: str, username: str, issuer: str = "BEAKER") -> str:
+        return pyotp.TOTP(secret).provisioning_uri(name=username, issuer_name=issuer)
+
+    @staticmethod
+    def generate_totp_qr_data_uri(uri: str) -> str:
+        svg_str = QrService.generate_svg(uri, box_size=6, border=2)
+        b64 = base64.b64encode(svg_str.encode("utf-8")).decode("ascii")
+        return f"data:image/svg+xml;base64,{b64}"
+
+    @staticmethod
+    def verify_totp_code(secret: str | None, code: str) -> bool:
+        if not secret:
+            return False
+        clean = re.sub(r"[\s-]+", "", (code or "").strip())
+        if not clean.isdigit() or len(clean) != 6:
+            return False
+        try:
+            return bool(pyotp.TOTP(secret).verify(clean, valid_window=1))
+        except Exception:
+            return False
+
+    @staticmethod
+    def normalize_recovery_code(raw: str) -> str:
+        return re.sub(r"[^A-Za-z0-9]", "", (raw or "").strip()).upper()
+
+    @staticmethod
+    def generate_recovery_codes(count: int = 8) -> list[str]:
+        codes: list[str] = []
+        for _ in range(count):
+            raw = secrets.token_hex(4).upper()
+            codes.append(f"{raw[:4]}-{raw[4:]}")
+        return codes
+
+    @classmethod
+    def _encode_signed_payload(cls, payload: dict[str, Any]) -> str:
+        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        sig = cls._sign_bytes(b64)
+        return f"{b64}.{sig}"
+
+    @classmethod
+    def _decode_signed_payload(cls, token: str | None) -> dict[str, Any] | None:
+        if not token or "." not in token:
+            return None
+        b64, sig = token.rsplit(".", 1)
+        if not b64 or not sig or not hmac.compare_digest(sig, cls._sign_bytes(b64)):
+            return None
+        try:
+            padded = b64 + "=" * (-len(b64) % 4)
+            data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+            if not isinstance(data, dict):
+                return None
+            exp = float(data.get("exp") or 0.0)
+            if exp and cls._now() > exp:
+                return None
+            return data
+        except Exception:
+            return None
+
+    @classmethod
+    def create_mfa_setup_token(cls, user_id: int, secret: str, ttl_seconds: int = 900) -> str:
+        return cls._encode_signed_payload(
+            {
+                "kind": "mfa_setup",
+                "uid": int(user_id),
+                "s": secret,
+                "exp": round(cls._now() + ttl_seconds, 3),
+            }
+        )
+
+    @classmethod
+    def verify_mfa_setup_token(cls, token: str | None, user_id: int) -> str | None:
+        data = cls._decode_signed_payload(token)
+        if not data or data.get("kind") != "mfa_setup":
+            return None
+        if int(data.get("uid") or -1) != int(user_id):
+            return None
+        secret = str(data.get("s") or "").strip()
+        return secret or None
+
+    @classmethod
+    def create_mfa_challenge_token(
+        cls,
+        *,
+        user_id: int,
+        username: str,
+        kiosk_session: bool,
+        next_url: str,
+        ttl_seconds: int = 600,
+    ) -> str:
+        return cls._encode_signed_payload(
+            {
+                "kind": "mfa_login",
+                "uid": int(user_id),
+                "u": username,
+                "k": bool(kiosk_session),
+                "next": next_url or "/",
+                "exp": round(cls._now() + ttl_seconds, 3),
+            }
+        )
+
+    @classmethod
+    def verify_mfa_challenge_token(cls, token: str | None) -> dict[str, Any] | None:
+        data = cls._decode_signed_payload(token)
+        if not data or data.get("kind") != "mfa_login":
+            return None
+        if not data.get("uid") or not data.get("u"):
+            return None
+        return data
+
+    @classmethod
+    async def enable_user_mfa(
+        cls,
+        session: AsyncSession,
+        *,
+        user: User,
+        secret: str,
+        code: str,
+    ) -> list[str]:
+        if not cls.verify_totp_code(secret, code):
+            raise InvalidCredentialsError("Invalid 6-digit verification code.")
+        recovery_codes = cls.generate_recovery_codes(8)
+        hashed_codes = [cls.hash_secret(cls.normalize_recovery_code(c)) for c in recovery_codes]
+        user.totp_secret = secret
+        user.mfa_enabled = True
+        user.mfa_recovery_codes_json = hashed_codes
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+        return recovery_codes
+
+    @classmethod
+    async def disable_user_mfa(
+        cls,
+        session: AsyncSession,
+        *,
+        user: User,
+        current_password: str | None = None,
+        require_password: bool = True,
+    ) -> None:
+        if require_password and user.password_hash:
+            if not current_password or not cls.verify_secret(user.password_hash, current_password):
+                raise InvalidCredentialsError("Current password is incorrect.")
+        user.totp_secret = None
+        user.mfa_enabled = False
+        user.mfa_recovery_codes_json = None
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+    @classmethod
+    async def verify_login_mfa(
+        cls,
+        session: AsyncSession,
+        *,
+        user: User,
+        code: str,
+    ) -> bool:
+        if not user.mfa_enabled or not user.totp_secret:
+            return True
+        if cls.verify_totp_code(user.totp_secret, code):
+            return True
+        norm = cls.normalize_recovery_code(code)
+        if not norm or not user.mfa_recovery_codes_json:
+            return False
+        hashes = list(user.mfa_recovery_codes_json)
+        for idx, hashed in enumerate(hashes):
+            if cls.verify_secret(hashed, norm):
+                remaining = hashes[:idx] + hashes[idx + 1 :]
+                user.mfa_recovery_codes_json = remaining
+                session.add(user)
+                await session.commit()
+                await session.refresh(user)
+                return True
+        return False
+
+    @staticmethod
+    def hash_reset_token(raw_token: str) -> str:
+        return hashlib.sha256((raw_token or "").encode("utf-8")).hexdigest()
+
+    @classmethod
+    async def create_password_reset_token(
+        cls,
+        session: AsyncSession,
+        *,
+        user_id: int,
+        ttl_hours: int = 24,
+    ) -> tuple[PasswordResetToken, str]:
+        user = await session.get(User, user_id)
+        if user is None:
+            raise AuthError(f"User #{user_id} not found.")
+        raw_token = secrets.token_urlsafe(32)
+        now = utcnow()
+        token_row = PasswordResetToken(
+            user_id=user.id,
+            token_hash=cls.hash_reset_token(raw_token),
+            expires_at=now + timedelta(hours=ttl_hours),
+            created_at=now,
+        )
+        session.add(token_row)
+        await session.commit()
+        await session.refresh(token_row)
+        return token_row, raw_token
+
+    @classmethod
+    async def validate_password_reset_token(
+        cls,
+        session: AsyncSession,
+        raw_token: str,
+    ) -> tuple[PasswordResetToken, User] | None:
+        cleaned = (raw_token or "").strip()
+        if not cleaned:
+            return None
+        token_hash = cls.hash_reset_token(cleaned)
+        row = (
+            await session.execute(
+                select(PasswordResetToken, User)
+                .join(User, PasswordResetToken.user_id == User.id)
+                .where(PasswordResetToken.token_hash == token_hash)
+            )
+        ).first()
+        if row is None:
+            return None
+        token_row, user = row[0], row[1]
+        if token_row.used_at is not None:
+            return None
+        expires_at = token_row.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= utcnow():
+            return None
+        if not user.is_active:
+            return None
+        return token_row, user
+
+    @classmethod
+    async def consume_password_reset_token(
+        cls,
+        session: AsyncSession,
+        *,
+        raw_token: str,
+        new_password: str,
+    ) -> User:
+        validated = await cls.validate_password_reset_token(session, raw_token)
+        if validated is None:
+            raise InvalidCredentialsError("Invalid, expired, or already used password reset token.")
+        token_row, user = validated
+        cls.validate_password(new_password)
+        user.password_hash = cls.hash_secret(new_password)
+        token_row.used_at = utcnow()
+        session.add(user)
+        session.add(token_row)
+        await session.commit()
+        await session.refresh(user)
+        return user
 
     @classmethod
     async def resolve_current_user(

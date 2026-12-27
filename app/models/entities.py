@@ -7,7 +7,7 @@ from typing import Any, Literal
 from sqlalchemy import Column, Enum as SAEnum, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
-from app.models.user import User
+from app.models.user import PasswordResetToken, User
 
 
 def utcnow() -> datetime:

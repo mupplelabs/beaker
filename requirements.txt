@@ -13,6 +13,7 @@ argon2-cffi>=23.1.0
 httpx>=0.28.0
 beautifulsoup4>=4.12.0
 qrcode>=8.0
+pyotp>=2.9.0
 pillow>=11.0.0
 pyyaml>=6.0.2
 google-genai>=1.0.0

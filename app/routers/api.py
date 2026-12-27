@@ -2513,6 +2513,33 @@ async def toggle_admin_user_active_api(
     return _serialize_user_role(updated, role)
 
 
+@router.post("/admin/users/{user_id}/reset-link")
+async def create_admin_user_reset_link_api(
+    user_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("user:manage", "system:admin")
+    ),
+) -> dict[str, Any]:
+    try:
+        token_row, raw_token = await AuthService.create_password_reset_token(
+            session,
+            user_id=user_id,
+            ttl_hours=24,
+        )
+    except AuthError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    base = str(request.base_url).rstrip("/")
+    return {
+        "ok": True,
+        "user_id": user_id,
+        "reset_url": f"{base}/reset-password?token={raw_token}",
+        "expires_at": token_row.expires_at.isoformat(),
+    }
+
+
 @router.get("/admin/roles")
 async def list_admin_roles_api(
     session: AsyncSession = Depends(get_session),

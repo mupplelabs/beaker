@@ -270,6 +270,56 @@
                   </button>
                 </div>
               </form>
+
+              <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-faint); display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+                <form
+                  action="/admin/users/{{ u_obj.id }}/reset-link"
+                  method="POST"
+                  hx-post="/admin/users/{{ u_obj.id }}/reset-link"
+                  hx-target="#admin-pane-users"
+                  hx-swap="innerHTML"
+                  style="margin: 0;"
+                >
+                  <button
+                    type="submit"
+                    class="btn admin-user-action-btn"
+                    data-testid="create-reset-link-btn-{{ u_obj.username }}"
+                    hx-disabled-elt="this"
+                  >
+                    {{ icon("key", size=14) }}
+                    <span>{{ t("admin.user_create_reset_link_btn") }}</span>
+                  </button>
+                </form>
+              </div>
+
+              {% if reset_link_user_id == u_obj.id and reset_link_url %}
+                <div
+                  class="alert-banner alert-banner-emerald"
+                  data-testid="admin-reset-link-box-{{ u_obj.username }}"
+                  style="margin-top: 10px;"
+                  x-data="{ copied: false }"
+                >
+                  <strong style="display: block; margin-bottom: 6px;">{{ t("admin.user_reset_link_title") }}</strong>
+                  <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <input
+                      type="text"
+                      readonly
+                      value="{{ reset_link_url }}"
+                      class="mono"
+                      data-testid="admin-reset-link-input-{{ u_obj.username }}"
+                      style="flex: 1 1 260px; min-block-size: 38px;"
+                      @focus="$el.select()"
+                    >
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      @click="navigator.clipboard && navigator.clipboard.writeText({{ reset_link_url | tojson }}); copied = true; setTimeout(() => copied = false, 2000)"
+                    >
+                      <span x-text="copied ? '{{ t('admin.user_reset_link_copied') }}' : '{{ t('admin.user_reset_link_copy_btn') }}'">{{ t("admin.user_reset_link_copy_btn") }}</span>
+                    </button>
+                  </div>
+                </div>
+              {% endif %}
             </div>
           </div>
         {% endfor %}

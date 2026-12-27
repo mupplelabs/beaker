@@ -116,6 +116,12 @@ async def _profile_context(
     pin_error: str = "",
     rfid_saved: str = "",
     rfid_error: str = "",
+    mfa_saved: str = "",
+    mfa_error: str = "",
+    mfa_setup_secret: str = "",
+    mfa_setup_token: str = "",
+    mfa_qr_uri: str = "",
+    mfa_recovery_codes: list[str] | None = None,
     form_display_name: str | None = None,
     form_bio: str | None = None,
     applied_theme_js: str | None = None,
@@ -171,6 +177,12 @@ async def _profile_context(
         pin_error=pin_error,
         rfid_saved=rfid_saved,
         rfid_error=rfid_error,
+        mfa_saved=mfa_saved,
+        mfa_error=mfa_error,
+        mfa_setup_secret=mfa_setup_secret,
+        mfa_setup_token=mfa_setup_token,
+        mfa_qr_uri=mfa_qr_uri,
+        mfa_recovery_codes=mfa_recovery_codes or [],
         can_manage_rfid=current_user.has_any_permission("user:manage", "system:admin"),
         form_display_name=form_display_name if form_display_name is not None else (user_obj.display_name or user_obj.username),
         form_bio=form_bio if form_bio is not None else (user_obj.bio or ""),
@@ -999,3 +1011,148 @@ async def delete_profile_rfid_badge(
         return templates.TemplateResponse(request, "partials/profile_security_card.html", ctx)
 
     return RedirectResponse(url="/profile?tab=security&saved=rfid_cleared", status_code=303)
+
+
+@router.post("/profile/mfa/setup", response_class=HTMLResponse)
+async def start_profile_mfa_setup(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    guard = _ensure_profile_access(request, current_user)
+    if guard is not None:
+        return guard
+
+    is_htmx = request.headers.get("HX-Request") == "true"
+    db_user = await _load_authenticated_db_user(session, current_user)
+    secret = AuthService.generate_totp_secret()
+    uri = AuthService.build_totp_uri(secret, db_user.username)
+    qr_uri = AuthService.generate_totp_qr_data_uri(uri)
+    setup_token = AuthService.create_mfa_setup_token(db_user.id, secret)
+
+    ctx = await _profile_context(
+        request,
+        session,
+        current_user,
+        db_user=db_user,
+        active_tab="security",
+        mfa_setup_secret=secret,
+        mfa_setup_token=setup_token,
+        mfa_qr_uri=qr_uri,
+    )
+    tpl = "partials/profile_security_card.html" if is_htmx else "profile.html"
+    return templates.TemplateResponse(request, tpl, ctx)
+
+
+@router.post("/profile/mfa/enable", response_class=HTMLResponse)
+async def enable_profile_mfa(
+    request: Request,
+    setup_token: str = Form(default=""),
+    totp_code: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    guard = _ensure_profile_access(request, current_user)
+    if guard is not None:
+        return guard
+
+    is_htmx = request.headers.get("HX-Request") == "true"
+    db_user = await _load_authenticated_db_user(session, current_user)
+    locale = await _resolve_view_locale(request, session, current_user)
+    secret = AuthService.verify_mfa_setup_token(setup_token, db_user.id)
+
+    if not secret:
+        ctx = await _profile_context(
+            request,
+            session,
+            current_user,
+            db_user=db_user,
+            active_tab="security",
+            mfa_error=get_i18n_service().translate("profile.mfa_setup_expired_msg", locale=locale),
+        )
+        tpl = "partials/profile_security_card.html" if is_htmx else "profile.html"
+        return templates.TemplateResponse(request, tpl, ctx)
+
+    try:
+        recovery_codes = await AuthService.enable_user_mfa(
+            session,
+            user=db_user,
+            secret=secret,
+            code=totp_code,
+        )
+    except AuthError:
+        uri = AuthService.build_totp_uri(secret, db_user.username)
+        qr_uri = AuthService.generate_totp_qr_data_uri(uri)
+        ctx = await _profile_context(
+            request,
+            session,
+            current_user,
+            db_user=db_user,
+            active_tab="security",
+            mfa_error=get_i18n_service().translate("profile.mfa_invalid_code_msg", locale=locale),
+            mfa_setup_secret=secret,
+            mfa_setup_token=setup_token,
+            mfa_qr_uri=qr_uri,
+        )
+        tpl = "partials/profile_security_card.html" if is_htmx else "profile.html"
+        return templates.TemplateResponse(request, tpl, ctx)
+
+    ctx = await _profile_context(
+        request,
+        session,
+        current_user,
+        db_user=db_user,
+        active_tab="security",
+        mfa_saved=get_i18n_service().translate("profile.mfa_enabled_msg", locale=locale),
+        mfa_recovery_codes=recovery_codes,
+    )
+    tpl = "partials/profile_security_card.html" if is_htmx else "profile.html"
+    return templates.TemplateResponse(request, tpl, ctx)
+
+
+@router.post("/profile/mfa/disable", response_class=HTMLResponse)
+async def disable_profile_mfa(
+    request: Request,
+    current_password: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    guard = _ensure_profile_access(request, current_user)
+    if guard is not None:
+        return guard
+
+    is_htmx = request.headers.get("HX-Request") == "true"
+    db_user = await _load_authenticated_db_user(session, current_user)
+    locale = await _resolve_view_locale(request, session, current_user)
+
+    try:
+        await AuthService.disable_user_mfa(
+            session,
+            user=db_user,
+            current_password=current_password,
+            require_password=True,
+        )
+    except AuthError:
+        ctx = await _profile_context(
+            request,
+            session,
+            current_user,
+            db_user=db_user,
+            active_tab="security",
+            mfa_error=_translate_profile_error("wrong_current_password", locale),
+        )
+        tpl = "partials/profile_security_card.html" if is_htmx else "profile.html"
+        return templates.TemplateResponse(request, tpl, ctx)
+
+    if is_htmx:
+        ctx = await _profile_context(
+            request,
+            session,
+            current_user,
+            db_user=db_user,
+            active_tab="security",
+            mfa_saved=get_i18n_service().translate("profile.mfa_disabled_msg", locale=locale),
+        )
+        return templates.TemplateResponse(request, "partials/profile_security_card.html", ctx)
+
+    return RedirectResponse(url="/profile?tab=security", status_code=303)

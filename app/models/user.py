@@ -28,10 +28,27 @@ class User(SQLModel, table=True):
     kiosk_pin_hash: str | None = Field(default=None, max_length=255)
     rfid_uid: str | None = Field(default=None, unique=True, max_length=128)
     oidc_subject: str | None = Field(default=None, unique=True, index=True, max_length=255)
+    totp_secret: str | None = Field(default=None, max_length=64)
+    mfa_enabled: bool = Field(default=False)
+    mfa_recovery_codes_json: list[str] | None = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
     role_id: int = Field(foreign_key="roles.id", index=True)
     is_active: bool = Field(default=True)
     dashboard_layout: dict[str, Any] | None = Field(
         default=None,
         sa_column=Column(JSON, nullable=True),
     )
+    created_at: datetime = Field(default_factory=_utcnow)
+
+
+class PasswordResetToken(SQLModel, table=True):
+    __tablename__ = "password_reset_tokens"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    token_hash: str = Field(index=True, max_length=128)
+    expires_at: datetime
+    used_at: datetime | None = Field(default=None)
     created_at: datetime = Field(default_factory=_utcnow)

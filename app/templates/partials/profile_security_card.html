@@ -317,3 +317,168 @@
     </div>
   {% endif %}
 </section>
+
+<!-- 3. Two-Factor Authentication (TOTP MFA) Card -->
+{% if mfa_saved %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="profile-mfa-saved" style="margin-top: 16px;">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ mfa_saved }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if mfa_error %}
+  <div class="alert-banner alert-banner-amber" role="alert" data-testid="profile-mfa-error" style="margin-top: 16px;">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ mfa_error }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+<section class="settings-card" id="profile-mfa-card" data-testid="profile-mfa-card" aria-labelledby="profile-mfa-heading" style="margin-top: 16px;">
+  <div class="settings-card-header">
+    <div>
+      <h2 id="profile-mfa-heading" class="settings-card-title">
+        {{ icon("shield", size=17) }}
+        <span>{{ t("profile.mfa_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("profile.mfa_subheading") }}</p>
+    </div>
+    <div>
+      {% if profile_user.mfa_enabled %}
+        <span class="badge badge-ok mono" data-testid="profile-mfa-status-badge">
+          {{ icon("check", size=13) }}
+          <span>{{ t("profile.mfa_status_enabled") }}</span>
+        </span>
+      {% else %}
+        <span class="badge mono" data-testid="profile-mfa-status-badge">
+          <span>{{ t("profile.mfa_status_disabled") }}</span>
+        </span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if mfa_recovery_codes %}
+    <div class="alert-banner alert-banner-amber" data-testid="profile-mfa-recovery-codes" style="margin-bottom: 14px;">
+      <strong>{{ t("profile.mfa_recovery_title") }}</strong>
+      <p style="margin: 6px 0 10px; font-size: 0.85rem;">{{ t("profile.mfa_recovery_hint") }}</p>
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px;">
+        {% for rc in mfa_recovery_codes %}
+          <code class="mono" style="padding: 6px 10px; background: var(--bg-canvas); border: 1px solid var(--border-faint); border-radius: var(--radius-sm); text-align: center; font-weight: 600;">{{ rc }}</code>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+
+  {% if mfa_setup_token and mfa_qr_uri %}
+    <div data-testid="profile-mfa-setup-box" style="display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start;">
+      <div style="background: #ffffff; padding: 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-faint);">
+        <img src="{{ mfa_qr_uri }}" alt="TOTP QR Code" width="180" height="180" style="display: block;" data-testid="profile-mfa-qr-img">
+      </div>
+      <div style="flex: 1 1 260px;">
+        <p class="field-hint" style="margin-top: 0;">{{ t("profile.mfa_scan_hint") }}</p>
+        <div class="field-group" style="margin-bottom: 12px;">
+          <label>{{ t("profile.mfa_secret_label") }}</label>
+          <code class="mono" data-testid="profile-mfa-secret" style="display: inline-block; padding: 6px 10px; background: var(--bg-canvas); border: 1px solid var(--border-faint); border-radius: var(--radius-sm); user-select: all;">{{ mfa_setup_secret }}</code>
+        </div>
+        <form
+          action="/profile/mfa/enable"
+          method="POST"
+          hx-post="/profile/mfa/enable"
+          hx-target="#profile-pane-security"
+          hx-swap="innerHTML"
+          hx-disabled-elt="find button[type='submit']"
+          data-testid="profile-mfa-enable-form"
+          style="display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;"
+        >
+          <input type="hidden" name="setup_token" value="{{ mfa_setup_token }}">
+          <div class="field-group" style="margin: 0; flex: 1 1 180px; max-inline-size: 220px;">
+            <label for="profile-mfa-totp-code">{{ t("profile.mfa_verify_code_label") }}</label>
+            <input
+              type="text"
+              id="profile-mfa-totp-code"
+              name="totp_code"
+              class="mono"
+              inputmode="numeric"
+              pattern="[0-9]{6}"
+              maxlength="6"
+              autocomplete="one-time-code"
+              placeholder="123456"
+              required
+              style="min-block-size: var(--touch-min);"
+            >
+          </div>
+          <button
+            type="submit"
+            class="btn btn-primary"
+            data-testid="profile-mfa-confirm-btn"
+            style="min-block-size: var(--touch-min);"
+          >
+            {{ icon("check", size=15) }}
+            <span>{{ t("profile.mfa_confirm_enable_btn") }}</span>
+          </button>
+          <a
+            href="/profile?tab=security"
+            class="btn"
+            style="min-block-size: var(--touch-min); display: inline-flex; align-items: center;"
+          >{{ t("profile.mfa_cancel_setup_btn") }}</a>
+        </form>
+      </div>
+    </div>
+  {% elif profile_user.mfa_enabled %}
+    <form
+      action="/profile/mfa/disable"
+      method="POST"
+      hx-post="/profile/mfa/disable"
+      hx-target="#profile-pane-security"
+      hx-swap="innerHTML"
+      hx-disabled-elt="find button[type='submit']"
+      data-testid="profile-mfa-disable-form"
+      style="display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;"
+    >
+      {% if profile_user.password_hash %}
+        <div class="field-group" style="margin: 0; flex: 1 1 220px; max-inline-size: 320px;">
+          <label for="profile-mfa-disable-pw">{{ t("profile.mfa_disable_password_label") }} *</label>
+          <input
+            type="password"
+            id="profile-mfa-disable-pw"
+            name="current_password"
+            autocomplete="current-password"
+            required
+            style="min-block-size: var(--touch-min);"
+          >
+        </div>
+      {% endif %}
+      <button
+        type="submit"
+        class="btn btn-danger-outline"
+        data-testid="profile-mfa-disable-btn"
+        style="min-block-size: var(--touch-min);"
+      >
+        {{ icon("shield", size=15) }}
+        <span>{{ t("profile.mfa_disable_btn") }}</span>
+      </button>
+    </form>
+  {% else %}
+    <form
+      action="/profile/mfa/setup"
+      method="POST"
+      hx-post="/profile/mfa/setup"
+      hx-target="#profile-pane-security"
+      hx-swap="innerHTML"
+      hx-disabled-elt="find button[type='submit']"
+      data-testid="profile-mfa-setup-form"
+    >
+      <button
+        type="submit"
+        class="btn btn-primary"
+        data-testid="profile-mfa-setup-btn"
+        style="min-block-size: var(--touch-min);"
+      >
+        {{ icon("shield", size=15) }}
+        <span>{{ t("profile.mfa_setup_btn") }}</span>
+      </button>
+    </form>
+  {% endif %}
+</section>
