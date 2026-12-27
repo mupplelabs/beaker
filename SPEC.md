@@ -62,7 +62,13 @@ To maintain visual cohesion across `mupplelabs`, Beaker's UI is modeled after **
 * **Interaction & Layout Principles:**
   * **HUD & Kiosk Aesthetics:** Clean card grids, compact floating action bars (similar to PartLens's stage HUD), and split-screen review layouts.
   * **Touch-First Ergonomics:** Minimum `48x48px` touch targets for all primary actions (`+1` / `-1`, QR scanner trigger, fill-level buttons, LED trigger, language toggle, kiosk PIN pad).
-  * **Typography:** Clean sans-serif UI font paired with a **monospace font** for technical values, component values, MPNs, weights, QR codes (`BKR:LOC:<id>`), and breadcrumb paths.
+  * **Typography (4-Tier Scale, `1rem = 16px`):** Clean sans-serif UI font paired with a **monospace font** (`font-mono` / `tabular-nums`) for technical values, component values, MPNs, weights, QR codes (`BKR:LOC:<id>`), and breadcrumb paths, strictly adhering to four semantic tiers in `app/static/css/beaker.css` (without arbitrary inline `font-size` overrides):
+    * **Page Titles (`h1`):** `1.25rem` (`20px`, `font-weight: 600`).
+    * **Subtitles & Controls (Tabs, Buttons, Inputs, Selects):** `0.8125rem` (`13px`).
+    * **Table Headers & Form Labels:** `0.6875rem` (`11px`, `uppercase`, `letter-spacing: 0.04em`).
+    * **Primary Row Titles & Numeric Values:** `0.875rem` (`14px`, `font-weight: 500`, `font-mono` for numbers).
+    * **Meta Lines & Inline Status:** `0.75rem` (`12px`).
+  * **Calm Table Rows & Inline Status:** Avoid bordered pill walls next to titles or inside status columns. Consolidate secondary metadata (visibility, role, owner, description) into a single truncated `·`-separated meta line (`var(--text-muted)`), render status/availability via `.inv-status-inline` (`● Status`), target ~`54–56px` desktop row height, and keep row actions on a single non-wrapping line.
 
 ### 3.2 Multi-Language Support (i18n — English & German)
 Modeled after `mupplelabs/PartLens`, Beaker supports **English (`en`, default)** and **German (`de`)** natively across the entire stack without external network calls:

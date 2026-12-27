@@ -29,6 +29,13 @@ Mandatory engineering and workflow rules for AI coding agents implementing `SPEC
 ## 3. UI & Kiosk Standards
 * **Adaptive App-Shell:** Maintain the full-width top bar, collapsible domain sidebar, Desktop/Touch-Kiosk toggle (`>= 48x48px` touch targets in kiosk mode), and slide-over drawers (`Item Detail`, `Workbench Tools`).
 * **Dark-Mode Footprints:** Render dark-line footprint SVGs/PNGs on high-contrast light/neutral preview badges.
+* **4-Tier Typography Scale (`1rem = 16px`):** Use only the four standard tiers in `app/static/css/beaker.css` (no arbitrary inline `font-size` overrides or Tailwind utility classes):
+  * `1.25rem` (`20px`, `font-weight: 600`): Page titles (`h1`).
+  * `0.8125rem` (`13px`): Subtitles, tabs, buttons, inputs, selects, and textareas.
+  * `0.6875rem` (`11px`, `uppercase`, `letter-spacing: 0.04em`): Table headers (`th`) and form field labels.
+  * `0.875rem` (`14px`, `font-weight: 500`, `font-mono` for numbers): Primary row/item titles and numeric table values.
+  * `0.75rem` (`12px`): Secondary `·`-separated meta lines, descriptions, and inline status indicators.
+* **Calm Rows & Inline Status (No Badge Walls):** Avoid bordered/colored pill clusters next to titles or in status columns. Combine secondary metadata into a single truncated `·`-separated line (`var(--text-muted)`), use `.inv-status-inline` (`● Status`) for status/availability indicators, keep desktop table rows compact (~`54–56px`), and keep row action controls on a single non-wrapping line (`flex-wrap: nowrap`).
 
 ---
 
