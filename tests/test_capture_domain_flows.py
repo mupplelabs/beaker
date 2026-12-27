@@ -229,3 +229,29 @@ async def test_capture_literature_section_stays_inside_multimodal_card(env) -> N
     _Parser().feed(r.text)
     assert mismatches == []
     assert lit_inside_card is True
+
+
+@pytest.mark.parametrize("domain", ["electronics", "fasteners", "filament", "literature"])
+async def test_inventory_domain_preserves_domain_in_capture_links(env, domain: str) -> None:
+    """Switching from an inventory domain to capture mode pre-selects that domain."""
+    c, *_ = env
+    inv = await c.get(f"/inventory?domain={domain}")
+    assert inv.status_code == 200
+    expected_href = f"/items/capture?domain={domain}"
+    assert f'href="{expected_href}"' in inv.text
+    assert re.search(
+        rf'<a\s[^>]*href="{re.escape(expected_href)}"[^>]*id="topbar-capture-btn"',
+        inv.text,
+    )
+    assert re.search(
+        rf'<a\s[^>]*href="{re.escape(expected_href)}"[^>]*class="sidebar-link',
+        inv.text,
+    )
+
+    cap = await c.get(expected_href)
+    assert cap.status_code == 200
+    assert f'data-capture-domain="{domain}"' in cap.text
+    assert re.search(
+        rf'<button[^>]*data-testid="capture-step1-domain-{re.escape(domain)}"[^>]*class="capture-domain-pill is-active"',
+        cap.text,
+    )

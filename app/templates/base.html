@@ -1,5 +1,6 @@
 {% from "macros/icons.html" import icon %}
 {% from "macros/avatar.html" import user_avatar %}
+{% set capture_nav_href = "/items/capture?domain=" ~ (selected_domain | urlencode) if (active_nav == "inventory" and selected_domain is defined and selected_domain) else "/items/capture" %}
 <!DOCTYPE html>
 <html
   lang="{{ locale }}"
@@ -275,7 +276,7 @@
 
       {% if can('item:create') %}
         <a
-          href="/items/capture"
+          href="{{ capture_nav_href }}"
           id="topbar-capture-btn"
           class="btn btn-primary btn-icon-compact topbar-icon-btn hide-on-mobile"
           aria-label="{{ t('nav.capture_tooltip') }}"
@@ -732,7 +733,7 @@
           {% if can('item:create') %}
             <!-- Capture & AI Review -->
             <a
-              href="/items/capture"
+              href="{{ capture_nav_href }}"
               class="sidebar-link {% if active_nav == 'capture' %}is-active{% endif %}"
               {% if active_nav == "capture" %}aria-current="page"{% endif %}
               title="{{ t('nav.capture_full') }}"
