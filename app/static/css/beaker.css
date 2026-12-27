@@ -441,7 +441,7 @@ kbd {
   background: var(--surface-elevated);
   color: var(--text-bright);
   font: inherit;
-  font-size: 0.92rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
@@ -678,7 +678,8 @@ button.htmx-request {
 
 .page-header h1 {
   margin: 0 0 4px;
-  font-size: 1.55rem;
+  font-size: 1.25rem;
+  font-weight: 600;
   color: var(--text-bright);
   letter-spacing: -0.02em;
 }
@@ -686,7 +687,7 @@ button.htmx-request {
 .page-subtitle {
   margin: 0;
   color: var(--text-secondary);
-  font-size: 0.95rem;
+  font-size: 0.8125rem;
 }
 
 .stats-strip {
@@ -849,7 +850,7 @@ textarea:user-invalid {
   min-block-size: 38px;
   padding-inline-start: 33px;
   padding-inline-end: 54px;
-  font-size: 0.86rem;
+  font-size: 0.8125rem;
 }
 
 .inv-search-kbd {
@@ -934,7 +935,7 @@ select.inv-ghost-select {
   background-color: var(--surface-elevated);
   color: var(--text);
   font: inherit;
-  font-size: 0.86rem;
+  font-size: 0.8125rem;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -980,7 +981,7 @@ select.inv-ghost-select:focus-visible {
 .inventory-low-only-toggle {
   min-block-size: 38px;
   padding: 6px 11px;
-  font-size: 0.84rem;
+  font-size: 0.8125rem;
   white-space: nowrap;
 }
 
@@ -1390,7 +1391,7 @@ html:not([data-error-style="guru"]) .guru-meditation-bar {
 
 .data-table th {
   padding: 12px 14px;
-  font-size: 0.8rem;
+  font-size: 0.6875rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-secondary);
@@ -2794,7 +2795,7 @@ dialog.kiosk-dialog::backdrop {
   border: none;
   color: var(--text-secondary);
   font: inherit;
-  font-size: 0.9rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -3433,7 +3434,7 @@ body.kiosk-mode .btn-stepper {
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: 0.84rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
@@ -7812,7 +7813,7 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .data-table-cards .td-card-stock .qty-readout {
-    font-size: 0.92rem !important;
+    font-size: 0.875rem;
   }
 
   .data-table-cards .td-card-bin {
@@ -10102,7 +10103,7 @@ body.kiosk-mode .theme-file-chip-delete {
   min-block-size: 44px;
   min-inline-size: 56px;
   padding: 6px 10px;
-  font-size: 0.73rem;
+  font-size: 0.75rem;
   font-weight: 700;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
@@ -20492,7 +20493,7 @@ body.kiosk-mode .assistant-chip {
   border-radius: 7px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.85rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
@@ -20551,7 +20552,7 @@ body.kiosk-mode .assistant-chip {
   align-items: center;
   padding: 1px 6px;
   border-radius: 5px;
-  font-size: 0.68rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   background: rgba(59, 130, 246, 0.16);
   color: #60a5fa;
@@ -20580,7 +20581,7 @@ body.kiosk-mode .assistant-chip {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
 }
 
 .filament-unknown-q {
@@ -21299,7 +21300,7 @@ body.kiosk-mode .assistant-chip {
   background: var(--surface-elevated);
   color: var(--text);
   font: inherit;
-  font-size: 0.86rem;
+  font-size: 0.8125rem;
   text-align: start;
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -21416,7 +21417,7 @@ body.kiosk-mode .assistant-chip {
 .ss-option {
   padding: 7px 10px;
   border-radius: var(--radius-sm);
-  font-size: 0.84rem;
+  font-size: 0.8125rem;
   color: var(--text);
   cursor: pointer;
   line-height: 1.35;
@@ -21662,7 +21663,7 @@ body.kiosk-mode .assistant-chip {
 }
 
 .active-filter-chip-x {
-  font-size: 0.92rem;
+  font-size: 0.75rem;
   line-height: 1;
   color: var(--text-secondary);
   margin-inline-start: 2px;
@@ -21768,7 +21769,7 @@ body.kiosk-mode .assistant-chip {
   border-radius: 7px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.2;
   cursor: pointer;
@@ -21813,7 +21814,7 @@ body.kiosk-mode .assistant-chip {
 
 .lit-shelf-title {
   margin: 0;
-  font-size: 0.96rem;
+  font-size: 0.875rem;
   font-weight: 700;
   color: var(--text-bright);
   letter-spacing: 0.01em;
@@ -21898,13 +21899,13 @@ body.kiosk-mode .assistant-chip {
 }
 
 .lit-shelf-grid.lit-size-s .lit-book-typo-top {
-  font-size: 0.6rem;
+  font-size: 0.6875rem;
 }
 
 .lit-shelf-grid.lit-size-s .lit-book-borrowed-badge {
   top: 5px;
   right: 5px;
-  font-size: 0.58rem;
+  font-size: 0.6875rem;
   padding: 1px 5px;
 }
 
@@ -21998,7 +21999,7 @@ body.kiosk-mode .assistant-chip {
 .lit-book-typo-theme-5 { background: linear-gradient(145deg, #2a434d 0%, #192930 100%); }
 
 .lit-book-typo-top {
-  font-size: 0.68rem;
+  font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -22009,7 +22010,7 @@ body.kiosk-mode .assistant-chip {
 }
 
 .lit-book-typo-title {
-  font-size: 0.92rem;
+  font-size: 0.875rem;
   font-weight: 700;
   line-height: 1.28;
   display: -webkit-box;
@@ -22021,7 +22022,7 @@ body.kiosk-mode .assistant-chip {
 
 .lit-book-typo-badge {
   align-self: flex-start;
-  font-size: 0.65rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   padding: 2px 6px;
@@ -22036,7 +22037,7 @@ body.kiosk-mode .assistant-chip {
   top: 8px;
   right: 8px;
   z-index: 3;
-  font-size: 0.66rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   padding: 2px 7px;
@@ -22262,7 +22263,8 @@ body.kiosk-mode .assistant-chip {
    Calm Inventory Lists (Scannability & Noise Reduction)
    ========================================================================== */
 .inv-item-title-link {
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 500;
   color: var(--text-bright);
   text-decoration: none;
   display: block;
@@ -22276,7 +22278,7 @@ body.kiosk-mode .assistant-chip {
 }
 
 .inv-item-code-line {
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   line-height: 1.25;
   color: var(--text-secondary);
   margin-top: 2px;
@@ -22325,13 +22327,13 @@ body.kiosk-mode .assistant-chip {
   }
 
   .data-table-cards tbody tr.inv-calm-row .td-card-stock .qty-readout {
-    font-size: 0.96rem !important;
+    font-size: 0.875rem;
     white-space: nowrap;
   }
 }
 
 .inv-cat-cell {
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
   color: var(--text-secondary);
   white-space: nowrap;
   max-inline-size: 135px;
@@ -22481,7 +22483,7 @@ body.kiosk-mode .assistant-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.2;
   color: var(--text-secondary);
@@ -22527,7 +22529,7 @@ body.kiosk-mode .assistant-chip {
   gap: 5px;
   min-block-size: 28px;
   padding: 2px 8px;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   background: transparent;
   border-color: var(--border-subtle, var(--border));
   color: var(--text-secondary);
@@ -22788,11 +22790,11 @@ body.kiosk-mode .assistant-chip {
 }
 
 .td-restock-stock .qty-readout {
-  font-size: 0.96rem;
+  font-size: 0.875rem;
 }
 
 .restock-stock-min {
-  font-size: 0.82rem;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 
@@ -22909,6 +22911,7 @@ body.kiosk-mode .restock-expand-btn {
   width: auto;
   flex: 1 1 0%;
   min-inline-size: 0;
+  font-size: 0.8125rem;
 }
 
 .restock-qty-input {
@@ -22917,12 +22920,22 @@ body.kiosk-mode .restock-expand-btn {
   flex: 0 0 64px;
   text-align: center;
   padding-inline: 6px;
+  font-size: 0.8125rem;
 }
 
 .restock-loc-select {
   width: auto;
   flex: 1 1 0%;
   min-inline-size: 0;
+  font-size: 0.8125rem;
+}
+
+@media (max-width: 767px) {
+  .restock-note-input,
+  .restock-qty-input,
+  .restock-loc-select {
+    font-size: 1rem;
+  }
 }
 
 .restock-form-submit-btn {
@@ -22986,7 +22999,7 @@ body.kiosk-mode .restock-detail-procurement-row .btn-sm {
   border: 1px solid var(--border);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.35;
   text-decoration: none;
@@ -23002,6 +23015,6 @@ body.kiosk-mode .restock-detail-procurement-row .btn-sm {
 }
 
 .restock-detail-note {
-  font-size: 0.82rem;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }

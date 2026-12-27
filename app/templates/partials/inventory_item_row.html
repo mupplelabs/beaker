@@ -85,7 +85,7 @@
           </div>
           <div class="mono filament-lib-fill-meta" data-testid="filament-unknown-weight-{{ s.item.id }}" title="Fremdspule ohne RFID — Gewicht noch nicht bestätigt">
             <span class="filament-unknown-q">?</span>
-            <span style="color: var(--text-secondary); font-family: var(--font-sans); font-size: 0.72rem;">Ungewogen</span>
+            <span style="color: var(--text-secondary); font-family: var(--font-sans);">Ungewogen</span>
           </div>
         {% endif %}
       </div>
@@ -119,9 +119,9 @@
 
     <td class="num-col td-card-stock">
       {% if f_honest_known %}
-        <div class="qty-readout" style="font-size: 1.05rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
+        <div class="qty-readout">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
       {% else %}
-        <div class="qty-readout" style="font-size: 1.05rem; color: var(--text-secondary);">?</div>
+        <div class="qty-readout" style="color: var(--text-secondary);">?</div>
       {% endif %}
       {% if s.item.restock_status.value == "ORDERED" %}
         <span class="inv-status-inline is-info" title="{{ t('dashboard.ordered_badge') }}"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("dashboard.ordered_badge") }}</span></span>
@@ -356,7 +356,7 @@
   </td>
 
   <td class="num-col td-card-stock">
-    <div class="qty-readout" style="font-size: 1.12rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
+    <div class="qty-readout">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
     {% if selected_plugin is defined and selected_plugin and selected_plugin.tracking.mode == "capacity" %}
       {% set _tr = selected_plugin.tracking %}
       {% set _cap_raw = attrs.get(_tr.capacity_attr) if _tr.capacity_attr else none %}
