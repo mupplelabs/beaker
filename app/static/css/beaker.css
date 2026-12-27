@@ -3252,6 +3252,15 @@ dialog.kiosk-dialog::backdrop {
   min-width: 0;
 }
 
+.sidebar-beta-pill {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
 .sidebar-submenu {
   margin-inline-start: 18px;
   padding-inline-start: 10px;
