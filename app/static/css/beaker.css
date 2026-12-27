@@ -2987,7 +2987,8 @@ dialog.kiosk-dialog::backdrop {
     transition: inline-size 0.18s ease, padding 0.18s ease;
   }
 
-  .topbar-left.is-collapsed {
+  .topbar-left.is-collapsed,
+  html[data-sidebar-collapsed="true"] body:not(.kiosk-mode) .topbar-left {
     inline-size: 102px;
     padding-inline: 0;
     border-inline-end: none;
@@ -2995,7 +2996,8 @@ dialog.kiosk-dialog::backdrop {
     gap: 8px;
   }
 
-  .topbar-left.is-collapsed .topbar-brand-box {
+  .topbar-left.is-collapsed .topbar-brand-box,
+  html[data-sidebar-collapsed="true"] body:not(.kiosk-mode) .topbar-left .topbar-brand-box {
     inline-size: 56px;
     block-size: 3.5rem;
     flex-shrink: 0;
@@ -3003,12 +3005,14 @@ dialog.kiosk-dialog::backdrop {
     border-inline-end: 1px solid var(--border);
   }
 
-  .topbar-left.is-collapsed .brand-link {
+  .topbar-left.is-collapsed .brand-link,
+  html[data-sidebar-collapsed="true"] body:not(.kiosk-mode) .topbar-left .brand-link {
     justify-content: center;
     gap: 0;
   }
 
-  .topbar-left.is-collapsed .brand-wordmark {
+  .topbar-left.is-collapsed .brand-wordmark,
+  html[data-sidebar-collapsed="true"] body:not(.kiosk-mode) .topbar-left .brand-wordmark {
     display: none;
   }
 }
@@ -3180,7 +3184,13 @@ dialog.kiosk-dialog::backdrop {
   gap: 10px;
 }
 
-.app-sidebar.sidebar-collapsed {
+html[data-app-booting="true"] .app-sidebar,
+html[data-app-booting="true"] .topbar-left {
+  transition: none !important;
+}
+
+.app-sidebar.sidebar-collapsed,
+html[data-sidebar-collapsed="true"] body:not(.kiosk-mode) .app-sidebar {
   width: 56px;
   padding-inline: 7px;
 }
@@ -3188,11 +3198,16 @@ dialog.kiosk-dialog::backdrop {
 .app-sidebar.sidebar-collapsed .sidebar-text,
 .app-sidebar.sidebar-collapsed .sidebar-section-label,
 .app-sidebar.sidebar-collapsed .sidebar-submenu,
-.app-sidebar.sidebar-collapsed .sidebar-badge {
+.app-sidebar.sidebar-collapsed .sidebar-badge,
+html[data-sidebar-collapsed="true"] body:not(.kiosk-mode) .app-sidebar .sidebar-text,
+html[data-sidebar-collapsed="true"] body:not(.kiosk-mode) .app-sidebar .sidebar-section-label,
+html[data-sidebar-collapsed="true"] body:not(.kiosk-mode) .app-sidebar .sidebar-submenu,
+html[data-sidebar-collapsed="true"] body:not(.kiosk-mode) .app-sidebar .sidebar-badge {
   display: none !important;
 }
 
-.app-sidebar.sidebar-collapsed .sidebar-link {
+.app-sidebar.sidebar-collapsed .sidebar-link,
+html[data-sidebar-collapsed="true"] body:not(.kiosk-mode) .app-sidebar .sidebar-link {
   justify-content: center;
   padding-inline: 0;
 }
@@ -3317,7 +3332,7 @@ dialog.kiosk-dialog::backdrop {
 
 /* Tablet Expanded Sidebar Drawer Overlay (Compact Icon Rail stays docked) */
 @media (min-width: 768px) and (max-width: 960px) {
-  .app-sidebar:not(.sidebar-collapsed) {
+  html:not([data-sidebar-collapsed="true"]) .app-sidebar:not(.sidebar-collapsed) {
     position: fixed;
     inset-block: 56px 0;
     height: auto;
