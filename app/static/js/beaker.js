@@ -1731,7 +1731,22 @@ document.addEventListener("alpine:init", () => {
         } else if (storedSidebar !== null) {
           this.sidebarCollapsed = storedSidebar === "true";
         }
+        if (this.sidebarCollapsed) {
+          document.documentElement.setAttribute("data-sidebar-collapsed", "true");
+        } else {
+          document.documentElement.removeAttribute("data-sidebar-collapsed");
+        }
       } catch (_err) {}
+
+      if (typeof this.$nextTick === "function") {
+        this.$nextTick(() => {
+          requestAnimationFrame(() => {
+            document.documentElement.removeAttribute("data-app-booting");
+          });
+        });
+      } else {
+        document.documentElement.removeAttribute("data-app-booting");
+      }
 
       this.applyKioskBodyClass();
 
@@ -1843,6 +1858,11 @@ document.addEventListener("alpine:init", () => {
 
     toggleSidebar() {
       this.sidebarCollapsed = !this.sidebarCollapsed;
+      if (this.sidebarCollapsed) {
+        document.documentElement.setAttribute("data-sidebar-collapsed", "true");
+      } else {
+        document.documentElement.removeAttribute("data-sidebar-collapsed");
+      }
       try {
         localStorage.setItem("beaker_sidebar_collapsed", String(this.sidebarCollapsed));
       } catch (_err) {}

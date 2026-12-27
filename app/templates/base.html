@@ -21,7 +21,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=82">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=83">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -97,6 +97,17 @@
           if (touch && branding.apple_touch_icon) touch.setAttribute("href", branding.apple_touch_icon);
           window.__BEAKER_INITIAL_LOGO = branding.app_logo || "";
         }
+
+        try {
+          var storedSidebar = localStorage.getItem("beaker_sidebar_collapsed");
+          var shouldCollapse = (window.innerWidth <= 1024) || (storedSidebar === "true");
+          if (shouldCollapse) {
+            root.setAttribute("data-sidebar-collapsed", "true");
+          } else {
+            root.removeAttribute("data-sidebar-collapsed");
+          }
+        } catch (_sidebarErr) {}
+        root.setAttribute("data-app-booting", "true");
       } catch (_e) {}
     })();
     window.BEAKER_I18N = {{ i18n_json | safe }};
@@ -107,7 +118,7 @@
   <script src="/static/js/resistor_scanner.js?v=37" defer></script>
   <script src="/static/js/studio_canvas.js?v=1" defer></script>
   <script src="/static/js/beaker_confirm.js?v=1" defer></script>
-  <script src="/static/js/beaker.js?v=72" defer></script>
+  <script src="/static/js/beaker.js?v=73" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/js/pcb_inspector.js?v=8" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>

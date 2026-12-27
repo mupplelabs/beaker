@@ -56,8 +56,11 @@ async def test_app_shell_sidebar_kiosk_toggle_and_workbench_drawer(client: Async
     assert 'id="item-detail-drawer"' in html
     assert 'href="/admin"' in html
 
-    # Collapsible left sidebar with Electronics active filter and Phase 2/3 badges
+    # Collapsible left sidebar with pre-paint collapse/boot attributes and Electronics active filter
     assert 'id="app-left-sidebar"' in html
+    assert "beaker_sidebar_collapsed" in html
+    assert "data-sidebar-collapsed" in html
+    assert "data-app-booting" in html
     assert 'href="/inventory?domain=electronics"' in html
     assert "Filaments" in html
     assert "Fasteners" in html
