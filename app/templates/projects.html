@@ -4,13 +4,13 @@
 
 {% macro avail_badge(status, ok, partial, missing, lines) -%}
   {% if lines == 0 %}
-    <span class="badge mono">{{ t("projects.status_empty_bom") }}</span>
+    <span class="inv-status-inline is-muted"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.status_empty_bom") }}</span></span>
   {% elif status == "ok" %}
-    <span class="badge badge-ok">{{ icon("check-circle", size=13) }} <span>{{ t("projects.avail_ok") }}</span></span>
+    <span class="inv-status-inline is-ok"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.avail_ok") }}</span></span>
   {% elif status == "partial" %}
-    <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("projects.avail_partial_count", count=partial + missing) }}</span></span>
+    <span class="inv-status-inline is-warn"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.avail_partial_count", count=partial + missing) }}</span></span>
   {% else %}
-    <span class="badge badge-danger">{{ icon("x", size=13) }} <span>{{ t("projects.avail_missing_count", count=missing + partial) }}</span></span>
+    <span class="inv-status-inline is-danger"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.avail_missing_count", count=missing + partial) }}</span></span>
   {% endif %}
 {%- endmacro %}
 
@@ -104,23 +104,20 @@
               @click="if (!window.getSelection()?.toString()) window.location.href = '/projects/{{ p.id }}'"
             >
               <td>
-                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <a href="/projects/{{ p.id }}" class="project-row-title-link" @click.stop>{{ p.name }}</a>
-                  {% if p_vis == "public" %}
-                    <span class="badge badge-info mono" data-project-visibility="public" style="font-size: 0.7rem;">{{ icon("globe", size=12) }} <span>{{ t("projects.visibility_public") }}</span></span>
-                  {% else %}
-                    <span class="badge mono" data-project-visibility="private" style="font-size: 0.7rem;">{{ icon("lock", size=12) }} <span>{{ t("projects.visibility_private") }}</span></span>
-                  {% endif %}
-                  <span class="badge {{ 'badge-ok' if eff_role == 'owner' else ('badge-info' if eff_role == 'editor' else 'mono') }} mono" data-project-role="{{ eff_role }}" style="font-size: 0.7rem;">
-                    {{ icon("edit" if eff_role == "editor" else "user", size=12) }} <span>{{ t("projects.role_" ~ eff_role) }}</span>
-                  </span>
+                <a href="/projects/{{ p.id }}" class="project-row-title-link" @click.stop>{{ p.name }}</a>
+                <div class="project-row-meta">
+                  <span data-project-visibility="{{ p_vis }}">{{ t("projects.visibility_public") if p_vis == "public" else t("projects.visibility_private") }}</span>
+                  <span aria-hidden="true">·</span>
+                  <span data-project-role="{{ eff_role }}">{{ t("projects.role_" ~ eff_role) }}</span>
                   {% if p.owner_user_id != current_user.id and p_owner %}
-                    <span style="font-size: 0.75rem; color: var(--text-secondary);">{{ t("projects.badge_shared_by", owner=p_owner.display_name or p_owner.username) }}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{{ t("projects.badge_shared_by", owner=p_owner.display_name or p_owner.username) }}</span>
+                  {% endif %}
+                  {% if p.description %}
+                    <span aria-hidden="true">·</span>
+                    <span title="{{ p.description }}">{{ p.description }}</span>
                   {% endif %}
                 </div>
-                {% if p.description %}
-                  <div style="font-size: 0.78rem; color: var(--text-secondary); max-inline-size: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ p.description }}">{{ p.description }}</div>
-                {% endif %}
               </td>
               <td @click.stop>
                 {% if p_members %}
@@ -138,7 +135,14 @@
                   </div>
                 {% endif %}
               </td>
-              <td><span class="badge badge-info">{{ t("projects.status_" ~ p.status.value) }}</span></td>
+              {% set _st_val = p.status.value %}
+              {% set _st_cls = "is-ok" if _st_val == "active" else ("is-warn" if _st_val in ("on_hold", "paused") else ("is-muted" if _st_val in ("completed", "archived") else "is-info")) %}
+              <td>
+                <span class="inv-status-inline {{ _st_cls }}">
+                  <span class="inv-status-dot" aria-hidden="true"></span>
+                  <span>{{ t("projects.status_" ~ _st_val) }}</span>
+                </span>
+              </td>
               <td class="num-col mono">{{ ov.lines | length }}</td>
               <td>{{ avail_badge(ov.overall_status, ov.ok_count, ov.partial_count, ov.missing_count, ov.lines | length) }}</td>
             </tr>
@@ -233,7 +237,7 @@
                 x-show="visibility === 'public'"
                 x-cloak
                 id="new-project-public-info"
-                style="margin: 6px 0 0; font-size: 0.8rem; color: var(--cyan); display: flex; align-items: center; gap: 6px;"
+                style="margin: 6px 0 0; font-size: 0.75rem; color: var(--cyan); display: flex; align-items: center; gap: 6px;"
               >
                 {{ icon("globe", size=14) }} <span>{{ t("projects.visibility_public_info") }}</span>
               </p>

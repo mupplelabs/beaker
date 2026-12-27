@@ -3898,7 +3898,7 @@ dialog::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   color: var(--text-secondary);
   text-decoration: none;
   margin-bottom: 8px;
@@ -3932,15 +3932,26 @@ dialog::backdrop {
 
 .project-detail-title {
   margin: 0;
-  font-size: 1.35rem;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--text-bright);
+}
+
+.project-detail-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--text-muted);
 }
 
 .project-detail-desc {
   margin: 6px 0 0;
-  font-size: 0.86rem;
+  font-size: 0.8125rem;
   color: var(--text-secondary);
   max-inline-size: 68ch;
 }
@@ -3965,15 +3976,16 @@ dialog::backdrop {
 }
 
 .project-readiness-label {
-  font-size: 0.7rem;
+  font-size: 0.6875rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--text-secondary);
 }
 
 .project-readiness-value {
-  font-size: 0.84rem;
-  font-weight: 600;
+  font-size: 0.875rem;
+  font-weight: 500;
   color: var(--text-bright);
   display: inline-flex;
   align-items: center;
@@ -4013,7 +4025,7 @@ dialog::backdrop {
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 0.86rem;
+  font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
   margin-bottom: -1px;
@@ -4032,7 +4044,7 @@ dialog::backdrop {
 }
 
 .project-tab-counter {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--bg-secondary);
@@ -4065,7 +4077,7 @@ dialog::backdrop {
 
 .project-card-title {
   margin: 0;
-  font-size: 0.94rem;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--text-bright);
   display: inline-flex;
@@ -4112,8 +4124,33 @@ dialog::backdrop {
 }
 
 .project-bom-table-scroll .data-table tbody td {
-  padding: 12px 20px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--border-faint);
+}
+
+.project-bom-table-scroll .data-table tbody td.num-col {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.project-bom-item-link {
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text-bright);
+  text-decoration: none;
+  display: block;
+}
+
+.project-bom-item-link:hover {
+  text-decoration: underline;
+}
+
+.project-bom-item-meta {
+  font-size: 0.75rem;
+  line-height: 1.25;
+  color: var(--text-muted);
+  margin-top: 2px;
 }
 
 .project-bom-table-scroll .data-table tbody tr:last-child td {
@@ -4222,16 +4259,46 @@ dialog::backdrop {
   transition: background-color 0.15s ease;
 }
 
+.project-table-row td.num-col {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
 .project-table-row:hover,
 .project-table-row:hover td {
   background-color: var(--bg-secondary);
 }
 
 .project-row-title-link {
-  font-weight: 700;
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25;
   color: var(--text-bright);
   text-decoration: none;
   transition: color 0.15s ease;
+}
+
+.project-row-meta {
+  font-size: 0.75rem;
+  line-height: 1.25;
+  color: var(--text-muted);
+  margin-top: 2px;
+  max-inline-size: 460px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (min-width: 769px) {
+  .projects-overview-shell .project-table-row {
+    height: 56px;
+  }
+
+  .projects-overview-shell .project-table-row td {
+    padding: 8px 14px;
+    vertical-align: middle;
+  }
 }
 
 .project-table-row:hover .project-row-title-link,
@@ -6552,6 +6619,14 @@ details.inspector-accordion:not([open])::details-content {
     padding: 2px 8px;
     letter-spacing: 0.04em;
     flex-shrink: 0;
+  }
+
+  .projects-page-header h1 {
+    font-size: 1.25rem;
+  }
+
+  .projects-page-header .page-subtitle {
+    font-size: 0.8125rem;
   }
 
   .page-header h1 {
@@ -15311,6 +15386,10 @@ body.cabinet-fs-modal-open {
   .projects-overview-shell .data-table-wrap {
     overflow-x: auto;
   }
+
+  .projects-overview-shell .project-row-meta {
+    max-inline-size: 240px;
+  }
 }
 
 .collab-inline-bio {
@@ -22515,6 +22594,16 @@ body.kiosk-mode .assistant-chip {
 .inv-status-inline.is-info .inv-status-dot {
   background: var(--cyan, #06b6d4);
   opacity: 0.85;
+}
+
+.inv-status-inline.is-ok .inv-status-dot {
+  background: var(--emerald, #10b981);
+  opacity: 0.9;
+}
+
+.inv-status-inline.is-muted .inv-status-dot {
+  background: var(--text-muted);
+  opacity: 0.65;
 }
 
 .inv-fill-popover-wrap {

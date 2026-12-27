@@ -26,21 +26,12 @@
     <div class="project-detail-header-main">
       <div class="project-detail-title-row">
         <h1 class="project-detail-title">{{ project.name }}</h1>
-        <span class="badge badge-info" style="font-size: 0.74rem;">{{ t("projects.status_" ~ project.status.value) }}</span>
-        {% if proj_vis == "public" %}
-          <span class="badge badge-info mono" data-project-visibility="public" style="font-size: 0.72rem;">{{ icon("globe", size=12) }} <span>{{ t("projects.visibility_public") }}</span></span>
-        {% else %}
-          <span class="badge mono" data-project-visibility="private" style="font-size: 0.72rem;">{{ icon("lock", size=12) }} <span>{{ t("projects.visibility_private") }}</span></span>
-        {% endif %}
-        <span class="badge {{ 'badge-ok' if eff_role == 'owner' else ('badge-info' if eff_role == 'editor' else 'mono') }} mono" data-project-role="{{ eff_role }}" style="font-size: 0.72rem;">
-          {{ icon("edit" if eff_role == "editor" else "user", size=12) }} <span>{{ t("projects.role_" ~ eff_role) }}</span>
+        {% set _st_val = project.status.value %}
+        {% set _st_cls = "is-ok" if _st_val == "active" else ("is-warn" if _st_val in ("on_hold", "paused") else ("is-muted" if _st_val in ("completed", "archived") else "is-info")) %}
+        <span class="inv-status-inline {{ _st_cls }}">
+          <span class="inv-status-dot" aria-hidden="true"></span>
+          <span>{{ t("projects.status_" ~ _st_val) }}</span>
         </span>
-        {% if project_owner is defined and project_owner and project.owner_user_id != current_user.id %}
-          <span class="badge mono" style="font-size: 0.72rem; display: inline-flex; align-items: center; gap: 5px;">
-            {{ user_avatar(project_owner, size="sm", show_bio_tooltip=true, role_label=t("projects.role_owner")) }}
-            <span>{{ t("projects.badge_shared_by", owner=project_owner.display_name or project_owner.username) }}</span>
-          </span>
-        {% endif %}
         {% if (project_owner is defined and project_owner and project_owner.username != "guest") or project_collaborators %}
           <div class="beaker-avatar-stack" data-testid="project-detail-avatar-stack">
             {% if project_owner is defined and project_owner and project_owner.username != "guest" %}
@@ -58,12 +49,22 @@
         {% endif %}
       </div>
 
+      <div class="project-detail-meta">
+        <span data-project-visibility="{{ proj_vis }}">{{ t("projects.visibility_public") if proj_vis == "public" else t("projects.visibility_private") }}</span>
+        <span aria-hidden="true">·</span>
+        <span data-project-role="{{ eff_role }}">{{ t("projects.role_" ~ eff_role) }}</span>
+        {% if project_owner is defined and project_owner and project.owner_user_id != current_user.id %}
+          <span aria-hidden="true">·</span>
+          <span>{{ t("projects.badge_shared_by", owner=project_owner.display_name or project_owner.username) }}</span>
+        {% endif %}
+      </div>
+
       {% if project.description %}
         <p class="project-detail-desc">{{ project.description }}</p>
       {% endif %}
 
       {% if proj_vis == "public" %}
-        <p data-testid="project-public-info" style="margin: 6px 0 0; font-size: 0.8rem; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 6px;">
+        <p data-testid="project-public-info" style="margin: 6px 0 0; font-size: 0.75rem; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 6px;">
           {{ icon("globe", size=13) }} <span>{{ t("projects.visibility_public_info") }}</span>
         </p>
       {% endif %}
@@ -99,7 +100,7 @@
 
   {% if eff_role == "viewer" %}
     <div class="alert-banner" role="status" data-testid="project-viewer-readonly-notice" style="margin-bottom: 14px; border-color: var(--border-faint);">
-      <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; color: var(--text-secondary);">
+      <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; color: var(--text-secondary);">
         {{ icon("lock", size=15) }} <span>{{ t("projects.view_only_banner") }}</span>
       </span>
     </div>
@@ -129,10 +130,10 @@
       <div>
         <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check-circle", size=16) }} <span>{{ t("projects.checkout_done_msg", qty=checked_out_qty | qty) }}</span></strong>
         {% if short_count %}
-          <div style="font-size: 0.86rem; margin-top: 4px;">{{ t("projects.checkout_short_msg", count=short_count) }}</div>
+          <div style="font-size: 0.8125rem; margin-top: 4px;">{{ t("projects.checkout_short_msg", count=short_count) }}</div>
         {% endif %}
         {% if lit_count is not none %}
-          <div style="font-size: 0.86rem; margin-top: 4px;">{{ icon("lightbulb", size=13) }} {{ t("hardware.result_on", count=lit_count) }}{% if lit_failed_count %} · {{ t("projects.checkout_lit_failed", count=lit_failed_count) }}{% endif %}</div>
+          <div style="font-size: 0.8125rem; margin-top: 4px;">{{ icon("lightbulb", size=13) }} {{ t("hardware.result_on", count=lit_count) }}{% if lit_failed_count %} · {{ t("projects.checkout_lit_failed", count=lit_failed_count) }}{% endif %}</div>
         {% endif %}
       </div>
     </div>
@@ -216,7 +217,7 @@
             <span class="project-tab-counter mono">{{ availability.lines | length }}</span>
           </h2>
           {% if availability.lines %}
-            <span style="font-size: 0.78rem; color: var(--text-secondary);">
+            <span style="font-size: 0.75rem; color: var(--text-secondary);">
               {{ t("projects.counts_line", ok=availability.ok_count, partial=availability.partial_count, missing=availability.missing_count) }}
             </span>
           {% endif %}
@@ -271,7 +272,7 @@
                 style="margin: 0; display: inline-flex; gap: 10px; align-items: center; flex-wrap: wrap;"
               >
                 {% if can_trigger_hardware and hw_capable_bin_count %}
-                  <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-secondary); cursor: pointer;">
+                  <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--text-secondary); cursor: pointer;">
                     <input type="checkbox" name="illuminate" value="1" checked>
                     <span>{{ t("projects.checkout_illuminate_label") }}</span>
                   </label>
@@ -343,7 +344,7 @@
               <span>{{ t("common.cancel") }}</span>
             </button>
           </form>
-          <p style="margin: 6px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
+          <p style="margin: 6px 0 0; font-size: 0.75rem; color: var(--text-secondary);">
             {{ t("projects.bom_import_formats_hint") }}
           </p>
           <div id="bom-import-preview-container" data-testid="bom-import-preview-container" style="margin-block-start: 12px;"></div>
@@ -394,8 +395,8 @@
               {% for ln in availability.lines %}
                 <tr data-bom-id="{{ ln.bom.id }}" data-bom-status="{{ ln.status }}">
                   <td>
-                    <a href="/items/{{ ln.item.id }}" style="font-weight: 600; color: var(--text-bright); text-decoration: none;">{{ ln.item.name }}</a>
-                    <div style="font-size: 0.76rem; color: var(--text-secondary);">
+                    <a href="/items/{{ ln.item.id }}" class="project-bom-item-link">{{ ln.item.name }}</a>
+                    <div class="project-bom-item-meta">
                       <span class="mono">{{ ln.item.code }}</span>
                       {% if ln.bom.notes %} · <span class="mono" title="{{ ln.bom.notes }}">{{ ln.bom.notes }}</span>{% endif %}
                     </div>
@@ -404,17 +405,19 @@
                   <td class="num-col mono">{{ ln.available | qty }}</td>
                   <td>
                     {% if ln.status == "ok" %}
-                      <span class="badge badge-ok">{{ icon("check-circle", size=13) }} <span>{{ t("projects.avail_ok") }}</span></span>
+                      <span class="inv-status-inline is-ok"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.avail_ok") }}</span></span>
                     {% elif ln.status == "partial" %}
-                      <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("projects.avail_short_by", qty=ln.shortage | qty) }}</span></span>
+                      <span class="inv-status-inline is-warn"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.avail_short_by", qty=ln.shortage | qty) }}</span></span>
                     {% else %}
-                      <span class="badge badge-danger">{{ icon("x", size=13) }} <span>{{ t("projects.avail_missing") }}</span></span>
+                      <span class="inv-status-inline is-danger"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.avail_missing") }}</span></span>
                     {% endif %}
                     {% if ln.item.restock_status.value != "OK" %}
-                      <span class="badge badge-info" style="margin-top: 4px;">{{ icon("shopping-cart", size=12) }} <span>{{ t("projects.on_restock_" ~ ln.item.restock_status.value | lower) }}</span></span>
+                      <div style="margin-top: 2px;">
+                        <span class="inv-status-inline is-info"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.on_restock_" ~ ln.item.restock_status.value | lower) }}</span></span>
+                      </div>
                     {% endif %}
                   </td>
-                  <td style="font-size: 0.78rem;">
+                  <td style="font-size: 0.75rem;">
                     {% for st, loc, crumb in ln.summary.stocks if st.quantity > 0 %}
                       <div><a href="/locations/{{ loc.id }}" style="color: var(--cyan); text-decoration: none;">{{ crumb }}</a> <span class="mono" style="color: var(--text-secondary);">({{ st.quantity | qty }})</span></div>
                     {% else %}
@@ -452,8 +455,8 @@
       {% else %}
         <div class="project-bom-empty">
           <div style="color: var(--text-secondary); margin-bottom: 6px;">{{ icon("clipboard-list", size=24) }}</div>
-          <h3 style="margin: 0 0 4px; font-size: 0.95rem; color: var(--text-bright);">{{ t("projects.bom_empty_title") }}</h3>
-          <p style="margin: 0; font-size: 0.82rem;">{{ t("projects.bom_empty_body") if allow_edit_proj else t("projects.bom_empty_body_readonly") }}</p>
+          <h3 style="margin: 0 0 4px; font-size: 0.875rem; font-weight: 600; color: var(--text-bright);">{{ t("projects.bom_empty_title") }}</h3>
+          <p style="margin: 0; font-size: 0.8125rem;">{{ t("projects.bom_empty_body") if allow_edit_proj else t("projects.bom_empty_body_readonly") }}</p>
           {% if allow_edit_proj %}
             <div style="margin-block-start: 10px;">
               <button
@@ -544,7 +547,7 @@
           {# Dynamic visibility status banner #}
           <div
             data-testid="project-access-visibility-status"
-            style="display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-canvas); border: 1px solid var(--border-faint); font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 16px;"
+            style="display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-canvas); border: 1px solid var(--border-faint); font-size: 0.8125rem; color: var(--text-secondary); margin-bottom: 16px;"
           >
             <span style="color: {{ 'var(--cyan)' if proj_vis == 'public' else 'var(--amber)' }}; flex-shrink: 0; margin-top: 1px;">
               {{ icon("globe" if proj_vis == "public" else "lock", size=15) }}
@@ -555,7 +558,7 @@
           {# Add people section (Owner & Admin only, always visible) #}
           {% if allow_manage_collabs %}
             <div id="project-collaborators-panel" data-testid="project-add-people-section" style="margin-bottom: 16px;">
-              <label for="collab-user-select" style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
+              <label for="collab-user-select" style="display: block; font-size: 0.75rem; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
                 {{ t("projects.collab_add_section_title") }}
               </label>
               <form
@@ -600,7 +603,7 @@
                 </button>
               </form>
               {% if not collaborator_candidates %}
-                <p data-testid="collab-no-candidates-hint" style="margin: 8px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
+                <p data-testid="collab-no-candidates-hint" style="margin: 8px 0 0; font-size: 0.75rem; color: var(--text-secondary);">
                   {{ t("projects.collaborators_no_candidates") }}
                 </p>
               {% endif %}
@@ -609,7 +612,7 @@
 
           {# Manage access section #}
           <div data-testid="project-manage-access-section">
-            <div style="font-size: 0.78rem; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
+            <div style="font-size: 0.75rem; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
               {{ t("projects.collab_manage_section_title") }}
             </div>
             {% if project_owner is defined and project_owner and project_owner.username != "guest" %}
@@ -621,7 +624,7 @@
                 <div style="display: inline-flex; align-items: center; gap: 10px; min-inline-size: 0;">
                   {{ user_avatar(project_owner, size="md", show_bio_tooltip=true, role_label=t("projects.role_owner")) }}
                   <div style="min-inline-size: 0;">
-                    <div style="font-size: 0.85rem; color: var(--text-bright);">
+                    <div style="font-size: 0.875rem; font-weight: 500; color: var(--text-bright);">
                       <strong class="mono">{{ project_owner.username }}</strong>{% if project_owner.display_name and project_owner.display_name != project_owner.username %} <span style="color: var(--text-secondary);">({{ project_owner.display_name }})</span>{% endif %}
                     </div>
                     {% if project_owner.bio %}
@@ -629,7 +632,7 @@
                     {% endif %}
                   </div>
                 </div>
-                <span class="badge badge-ok mono" style="font-size: 0.72rem;">{{ t("projects.role_owner") }}</span>
+                <span class="inv-status-inline is-ok mono"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.role_owner") }}</span></span>
               </div>
             {% endif %}
             {% if project_collaborators %}
@@ -643,7 +646,7 @@
                     <div style="display: inline-flex; align-items: center; gap: 10px; min-inline-size: 0;">
                       {{ user_avatar(cv.user, size="md", show_bio_tooltip=true, role_label=t("projects.collab_role_" ~ c_level)) }}
                       <div style="min-inline-size: 0;">
-                        <div style="font-size: 0.85rem; color: var(--text-bright);">
+                        <div style="font-size: 0.875rem; font-weight: 500; color: var(--text-bright);">
                           <strong class="mono">{{ cv.user.username }}</strong>{% if cv.user.display_name and cv.user.display_name != cv.user.username %} <span style="color: var(--text-secondary);">({{ cv.user.display_name }})</span>{% endif %}
                         </div>
                         {% if cv.user.bio %}
@@ -674,15 +677,13 @@
                           <button
                             type="submit"
                             class="btn btn-danger-outline"
-                            style="min-block-size: var(--touch-min); font-size: 0.8rem;"
+                            style="min-block-size: var(--touch-min); font-size: 0.8125rem;"
                             aria-label="{{ t('projects.collab_remove_btn') }}: {{ cv.user.username }}"
                           >{{ t("projects.collab_remove_btn") }}</button>
                         </form>
                       </div>
                     {% else %}
-                      <span class="badge mono" style="font-size: 0.72rem;">
-                        {{ t("projects.collab_role_" ~ c_level) }}
-                      </span>
+                      <span class="inv-status-inline is-muted mono"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.collab_role_" ~ c_level) }}</span></span>
                     {% endif %}
                   </div>
                 {% endfor %}
@@ -690,7 +691,7 @@
             {% else %}
               <div
                 data-testid="collab-empty-row"
-                style="font-size: 0.81rem; color: var(--text-secondary); padding: 10px 12px; border: 1px solid var(--border-faint); border-radius: var(--radius-sm); background: var(--bg-canvas);"
+                style="font-size: 0.8125rem; color: var(--text-secondary); padding: 10px 12px; border: 1px solid var(--border-faint); border-radius: var(--radius-sm); background: var(--bg-canvas);"
               >
                 {{ t("projects.collaborators_empty") }}
               </div>
@@ -718,10 +719,10 @@
 
           <div class="project-danger-row" data-testid="danger-zone-visibility-row">
             <div style="min-inline-size: 200px; flex: 1 1 260px;">
-              <label for="project-public-visibility-switch" style="display: block; font-weight: 600; font-size: 0.86rem; color: var(--text-bright); margin-bottom: 2px; cursor: pointer;">
+              <label for="project-public-visibility-switch" style="display: block; font-weight: 600; font-size: 0.875rem; color: var(--text-bright); margin-bottom: 2px; cursor: pointer;">
                 {{ t("projects.danger_visibility_title") }}
               </label>
-              <span style="font-size: 0.8rem; color: var(--text-secondary);">
+              <span style="font-size: 0.75rem; color: var(--text-secondary);">
                 {{ t("projects.danger_visibility_currently_public") if proj_vis == "public" else t("projects.danger_visibility_currently_private") }}
               </span>
             </div>
@@ -732,7 +733,7 @@
               style="margin: 0; display: inline-flex; align-items: center; gap: 10px;"
             >
               <input type="hidden" name="visibility" id="project-visibility-input" value="{{ next_vis }}">
-              <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary);" aria-hidden="true">
+              <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);" aria-hidden="true">
                 {{ t("projects.visibility_public") if proj_vis == "public" else t("projects.visibility_private") }}
               </span>
               <label class="settings-switch" for="project-public-visibility-switch" style="min-block-size: var(--touch-min);">
@@ -752,10 +753,10 @@
           <div x-data="{ deleteConfirmOpen: false }" data-testid="danger-zone-delete-row">
             <div class="project-danger-row">
               <div style="min-inline-size: 200px; flex: 1 1 260px;">
-                <strong style="display: block; font-weight: 600; font-size: 0.86rem; color: var(--text-bright); margin-bottom: 2px;">
+                <strong style="display: block; font-weight: 600; font-size: 0.875rem; color: var(--text-bright); margin-bottom: 2px;">
                   {{ t("projects.danger_delete_title") }}
                 </strong>
-                <span style="font-size: 0.8rem; color: var(--text-secondary);">
+                <span style="font-size: 0.75rem; color: var(--text-secondary);">
                   {{ t("projects.danger_delete_desc") }}
                 </span>
               </div>
