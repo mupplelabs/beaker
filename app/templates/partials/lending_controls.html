@@ -2,6 +2,7 @@
    Expects: item, user_names (dict), current_user, can(), t() #}
 {% set _names = user_names if user_names is defined else {} %}
 {% set _lent_id = item.lent_to_user_id %}
+{% set _due_date = (item.attributes or {}).get("due_date", "") %}
 {% set _full_page = _lending_full_page | default(false) %}
 {% set _is_lit = item.plugin_type == "literature" %}
 {% set _ns = "plugins.literature" if _is_lit else "lending" %}
@@ -12,6 +13,9 @@
   <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
     {% if _lent_id %}
       <span class="badge badge-warn">{{ icon("user", size=13) }} <span>{{ t(_ns ~ ".borrowed_by", name=_names.get(_lent_id, "#" ~ _lent_id)) if _full_page else t(_ns ~ ".lent_to", name=_names.get(_lent_id, "#" ~ _lent_id)) }}</span></span>
+      {% if _due_date %}
+        <span class="badge badge-neutral mono" title="{{ t('lending.due_date_label') }}">{{ t("lending.due_on", date=_due_date) }}</span>
+      {% endif %}
     {% else %}
       <span class="badge badge-ok">{{ icon("check", size=13) }} <span>{{ t(_avail_key) }}</span></span>
     {% endif %}
@@ -23,7 +27,14 @@
           <button type="submit" class="btn btn-primary" style="min-height: 44px;" data-lending-action="return">{{ t(_ns ~ ".return_btn") }}</button>
         </form>
       {% else %}
-        <form method="POST" action="{{ _base_url }}/lend" {% if not _full_page %}hx-post="{{ _base_url }}/lend" hx-target="#item-detail-drawer-body" hx-swap="innerHTML"{% endif %}>
+        <form method="POST" action="{{ _base_url }}/lend" {% if not _full_page %}hx-post="{{ _base_url }}/lend" hx-target="#item-detail-drawer-body" hx-swap="innerHTML"{% endif %} style="display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+          <input
+            type="date"
+            name="due_date"
+            aria-label="{{ t('lending.due_date_label') }}"
+            title="{{ t('lending.due_date_label') }}"
+            style="min-height: 44px; width: auto;"
+          >
           <button type="submit" class="btn btn-primary" style="min-height: 44px;" data-lending-action="borrow">{{ t(_borrow_key) }}</button>
         </form>
         {% if _names %}
@@ -31,6 +42,13 @@
             <select name="borrower_id" aria-label="{{ t(_ns ~ '.lend_to_member') }}" style="min-height: 44px; width: auto; max-width: 100%;">
               {% for uid, uname in _names.items() %}<option value="{{ uid }}">{{ uname }}</option>{% endfor %}
             </select>
+            <input
+              type="date"
+              name="due_date"
+              aria-label="{{ t('lending.due_date_label') }}"
+              title="{{ t('lending.due_date_label') }}"
+              style="min-height: 44px; width: auto;"
+            >
             <button type="submit" class="btn" style="min-height: 44px; flex-shrink: 0;" data-lending-action="lend">{{ t(_ns ~ ".lend_confirm") }}</button>
           </form>
         {% endif %}

@@ -345,6 +345,26 @@
 
   <div class="settings-row">
     <div class="settings-row-info">
+      <label for="lending-default-due-days" class="settings-row-title">{{ t("admin.lending_default_due_days_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.lending_default_due_days_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input
+        type="number"
+        inputmode="numeric"
+        min="0"
+        max="365"
+        id="lending-default-due-days"
+        name="lending_default_due_days"
+        class="mono"
+        value="{{ notifications_cfg.lending_default_due_days }}"
+        style="min-inline-size: 100px; max-inline-size: 120px;"
+      >
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
       <label for="notif-on-ams" class="settings-row-title">{{ t("admin.notifications_on_ams_unknown_spool_label") }}</label>
       <p class="settings-row-desc">{{ t("admin.notifications_on_ams_unknown_spool_desc") }}</p>
     </div>

@@ -589,6 +589,7 @@ async def generic_lend(
     item_id: int,
     request: Request,
     borrower_id: str = Form(default=""),
+    due_date: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:lend")),
 ) -> Response:
@@ -596,7 +597,11 @@ async def generic_lend(
     target = int(borrower_id) if borrower_id.strip().isdigit() else current_user.id
     try:
         await LendingService.lend(
-            session, item_id=item_id, borrower_id=target, actor_id=current_user.id
+            session,
+            item_id=item_id,
+            borrower_id=target,
+            actor_id=current_user.id,
+            due_date=due_date.strip() or None,
         )
     except LendingError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -625,6 +630,7 @@ async def literature_lend(
     item_id: int,
     request: Request,
     borrower_id: str = Form(default=""),
+    due_date: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:lend")),
 ) -> Response:
@@ -632,7 +638,11 @@ async def literature_lend(
     target = int(borrower_id) if borrower_id.strip().isdigit() else current_user.id
     try:
         await LiteratureLendingService.lend(
-            session, item_id=item_id, borrower_id=target, actor_id=current_user.id
+            session,
+            item_id=item_id,
+            borrower_id=target,
+            actor_id=current_user.id,
+            due_date=due_date.strip() or None,
         )
     except LendingError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

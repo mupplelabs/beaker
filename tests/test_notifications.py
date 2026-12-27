@@ -348,3 +348,92 @@ async def test_ask_beaker_propose_send_message_requires_confirmation(
             assert sent_emails[0][1] == "Overdue Multimeter"
     finally:
         await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_lending_due_date_and_overdue_deduplication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from datetime import timedelta
+
+    from app.models import Item, utcnow
+    from app.services.lending_service import LendingService
+
+    _, factory, admin = await _setup_app(tmp_path, monkeypatch)
+    dispatched: list[tuple[str, str, str | None]] = []
+
+    def _fake_schedule(
+        cls,
+        event_type: str,
+        title: str,
+        message: str,
+        *,
+        recipient_email: str | None = None,
+        **kwargs: Any,
+    ):
+        dispatched.append((event_type, title, recipient_email))
+        return None
+
+    monkeypatch.setattr(NotificationService, "schedule_event", classmethod(_fake_schedule))
+
+    try:
+        async with factory() as session:
+            admin.email = "admin@example.com"
+            session.add(admin)
+            await SettingsService.save_notification_settings(
+                session,
+                on_overdue_lending=True,
+                lending_default_due_days=14,
+            )
+
+            item = Item(
+                name="Fluke 87V",
+                plugin_type="literature",
+                unit="pcs",
+                attributes={},
+            )
+            session.add(item)
+            await session.commit()
+            await session.refresh(item)
+            assert item.id is not None
+
+            # 1. Default due_date applied when omitted
+            lent_item = await LendingService.lend(
+                session,
+                item_id=item.id,
+                borrower_id=int(admin.id or 1),
+                actor_id=int(admin.id or 1),
+            )
+            expected_default = (utcnow().date() + timedelta(days=14)).isoformat()
+            assert (lent_item.attributes or {}).get("due_date") == expected_default
+
+            # 2. Returning clears due_date & overdue_notified_at
+            returned = await LendingService.give_back(
+                session,
+                item_id=item.id,
+                actor_id=int(admin.id or 1),
+            )
+            assert "due_date" not in (returned.attributes or {})
+
+            # 3. Explicit past due_date triggers overdue notification once (deduplicated)
+            past_due = (utcnow().date() - timedelta(days=2)).isoformat()
+            await LendingService.lend(
+                session,
+                item_id=item.id,
+                borrower_id=int(admin.id or 1),
+                actor_id=int(admin.id or 1),
+                due_date=past_due,
+            )
+
+            first_count = await LendingService.notify_overdue_lendings(session)
+            assert first_count == 1
+            assert len(dispatched) == 1
+            assert dispatched[0][0] == "overdue_lending"
+            assert dispatched[0][2] == "admin@example.com"
+
+            # Second run must NOT re-notify
+            second_count = await LendingService.notify_overdue_lendings(session)
+            assert second_count == 0
+            assert len(dispatched) == 1
+    finally:
+        await dispose_engine()

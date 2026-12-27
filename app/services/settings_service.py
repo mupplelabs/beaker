@@ -217,6 +217,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "notifications.on_low_stock",
         "notifications.on_overdue_lending",
         "notifications.on_ams_unknown_spool",
+        "lending.default_due_days",
     }
 )
 
@@ -462,6 +463,7 @@ class EffectiveNotificationConfig:
     on_low_stock: bool
     on_overdue_lending: bool
     on_ams_unknown_spool: bool
+    lending_default_due_days: int = 14
 
     @property
     def has_webhook(self) -> bool:
@@ -2190,6 +2192,15 @@ class SettingsService:
             if "notifications.on_ams_unknown_spool" in rows
             else False
         )
+        raw_due_days = (
+            rows["lending.default_due_days"].value_json
+            if "lending.default_due_days" in rows
+            else 14
+        )
+        try:
+            lending_default_due_days = max(0, min(365, int(raw_due_days)))
+        except (TypeError, ValueError):
+            lending_default_due_days = 14
 
         return EffectiveNotificationConfig(
             webhook_enabled=webhook_enabled,
@@ -2210,6 +2221,7 @@ class SettingsService:
             on_low_stock=on_low_stock,
             on_overdue_lending=on_overdue_lending,
             on_ams_unknown_spool=on_ams_unknown_spool,
+            lending_default_due_days=lending_default_due_days,
         )
 
     @classmethod
@@ -2233,6 +2245,7 @@ class SettingsService:
         on_low_stock: bool = False,
         on_overdue_lending: bool = False,
         on_ams_unknown_spool: bool = False,
+        lending_default_due_days: int | None = None,
         user_id: int | None = None,
     ) -> EffectiveNotificationConfig:
         existing = await cls.get_effective_notification_config(session)
@@ -2259,6 +2272,12 @@ class SettingsService:
             "notifications.on_overdue_lending": bool(on_overdue_lending),
             "notifications.on_ams_unknown_spool": bool(on_ams_unknown_spool),
         }
+        if lending_default_due_days is not None:
+            try:
+                clean_due_days = max(0, min(365, int(lending_default_due_days)))
+            except (TypeError, ValueError):
+                clean_due_days = 14
+            updates["lending.default_due_days"] = clean_due_days
 
         if clear_webhook_headers:
             updates["notifications.webhook_headers_json"] = ""

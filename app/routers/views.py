@@ -53,6 +53,7 @@ from app.services import (
     CurrentUserContext,
     FLASH_COOKIE_NAME,
     ImageService,
+    ProjectService,
     InvalidCredentialsError,
     InventoryService,
     LLMService,
@@ -1106,6 +1107,9 @@ async def kiosk_dashboard(
         quick_actions_catalog=quick_actions_catalog,
         default_quick_action_items=list(DEFAULT_QUICK_ACTION_ITEMS),
         dashboard_restock_entries=restock_entries,
+        dashboard_project_tasks=await ProjectService.list_open_tasks_for_user(
+            session, current_user, limit=6
+        ),
         ai_total_tokens=int(ai_total_tokens_raw or 0),
         pinned_workbench_tools=pinned_workbench_tools,
         can_customize_dashboard=can_customize_dash,
@@ -5655,6 +5659,7 @@ async def save_notification_settings_form(
     on_low_stock: str | None = Form(default=None),
     on_overdue_lending: str | None = Form(default=None),
     on_ams_unknown_spool: str | None = Form(default=None),
+    lending_default_due_days: int | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ):
@@ -5676,6 +5681,7 @@ async def save_notification_settings_form(
         on_low_stock=(on_low_stock == "true"),
         on_overdue_lending=(on_overdue_lending == "true"),
         on_ams_unknown_spool=(on_ams_unknown_spool == "true"),
+        lending_default_due_days=lending_default_due_days,
         user_id=current_user.id,
     )
     if request.headers.get("HX-Request") == "true":

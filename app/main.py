@@ -98,12 +98,15 @@ async def lifespan(_app: FastAPI):
         await WikiIndexService.sync_all(session)
 
     from app.services.integrations.bambu_service import BambuService
+    from app.services.lending_service import LendingService
 
     WikiIndexService.start_background_watcher()
     BambuService.start_background_listener()
+    LendingService.start_overdue_checker()
     try:
         yield
     finally:
+        await LendingService.stop_overdue_checker()
         await BambuService.stop_background_listener()
         await WikiIndexService.stop_background_watcher()
         LocationHardwareService.cancel_all_auto_off()
