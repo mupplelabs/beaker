@@ -3894,6 +3894,24 @@ dialog::backdrop {
   min-inline-size: 0;
 }
 
+.project-detail-shell .field-group label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.project-detail-shell input[type="text"],
+.project-detail-shell input[type="number"],
+.project-detail-shell input[type="search"],
+.project-detail-shell input[type="url"],
+.project-detail-shell input[type="file"],
+.project-detail-shell select,
+.project-detail-shell textarea {
+  font-size: 0.8125rem;
+}
+
 .project-breadcrumb {
   display: inline-flex;
   align-items: center;
@@ -4151,6 +4169,39 @@ dialog::backdrop {
   line-height: 1.25;
   color: var(--text-muted);
   margin-top: 2px;
+}
+
+.project-bom-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.project-bom-update-form {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.project-bom-qty-input {
+  inline-size: 64px !important;
+  min-block-size: 36px;
+  padding: 6px 8px;
+}
+
+.project-bom-action-btn {
+  min-block-size: 36px;
+  padding: 6px 10px;
+}
+
+.project-bom-delete-btn {
+  min-block-size: 36px;
+  min-inline-size: 36px;
+  padding: 0;
 }
 
 .project-bom-table-scroll .data-table tbody tr:last-child td {

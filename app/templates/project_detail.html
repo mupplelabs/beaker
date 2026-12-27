@@ -26,12 +26,6 @@
     <div class="project-detail-header-main">
       <div class="project-detail-title-row">
         <h1 class="project-detail-title">{{ project.name }}</h1>
-        {% set _st_val = project.status.value %}
-        {% set _st_cls = "is-ok" if _st_val == "active" else ("is-warn" if _st_val in ("on_hold", "paused") else ("is-muted" if _st_val in ("completed", "archived") else "is-info")) %}
-        <span class="inv-status-inline {{ _st_cls }}">
-          <span class="inv-status-dot" aria-hidden="true"></span>
-          <span>{{ t("projects.status_" ~ _st_val) }}</span>
-        </span>
         {% if (project_owner is defined and project_owner and project_owner.username != "guest") or project_collaborators %}
           <div class="beaker-avatar-stack" data-testid="project-detail-avatar-stack">
             {% if project_owner is defined and project_owner and project_owner.username != "guest" %}
@@ -49,7 +43,14 @@
         {% endif %}
       </div>
 
+      {% set _st_val = project.status.value %}
+      {% set _st_cls = "is-ok" if _st_val == "active" else ("is-warn" if _st_val in ("on_hold", "paused") else ("is-muted" if _st_val in ("completed", "archived") else "is-info")) %}
       <div class="project-detail-meta">
+        <span class="inv-status-inline {{ _st_cls }}">
+          <span class="inv-status-dot" aria-hidden="true"></span>
+          <span>{{ t("projects.status_" ~ _st_val) }}</span>
+        </span>
+        <span aria-hidden="true">·</span>
         <span data-project-visibility="{{ proj_vis }}">{{ t("projects.visibility_public") if proj_vis == "public" else t("projects.visibility_private") }}</span>
         <span aria-hidden="true">·</span>
         <span data-project-role="{{ eff_role }}">{{ t("projects.role_" ~ eff_role) }}</span>
@@ -80,19 +81,13 @@
       <div class="project-readiness-metric">
         <span class="project-readiness-label">{{ t("projects.availability_title") }}</span>
         {% if not availability.lines %}
-          <span class="project-readiness-value mono" style="color: var(--text-secondary); font-weight: 500;">{{ t("projects.status_empty_bom") }}</span>
+          <span class="inv-status-inline is-muted"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.status_empty_bom") }}</span></span>
         {% elif availability.overall_status == "ok" %}
-          <span class="project-readiness-value" data-overall-status="ok" style="color: var(--emerald);">
-            {{ icon("check-circle", size=14) }} <span>{{ t("projects.avail_ok") }}</span>
-          </span>
+          <span class="inv-status-inline is-ok" data-overall-status="ok"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.avail_ok") }}</span></span>
         {% elif availability.overall_status == "partial" %}
-          <span class="project-readiness-value" data-overall-status="partial" style="color: var(--amber);">
-            {{ icon("alert-triangle", size=14) }} <span>{{ t("projects.overall_partial", count=shortage_lines | length) }}</span>
-          </span>
+          <span class="inv-status-inline is-warn" data-overall-status="partial"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.overall_partial", count=shortage_lines | length) }}</span></span>
         {% else %}
-          <span class="project-readiness-value" data-overall-status="missing" style="color: var(--danger);">
-            {{ icon("x", size=14) }} <span>{{ t("projects.overall_missing", count=shortage_lines | length) }}</span>
-          </span>
+          <span class="inv-status-inline is-danger" data-overall-status="missing"><span class="inv-status-dot" aria-hidden="true"></span><span>{{ t("projects.overall_missing", count=shortage_lines | length) }}</span></span>
         {% endif %}
       </div>
     </div>
@@ -426,23 +421,23 @@
                   </td>
                   {% if allow_edit_proj %}
                     <td>
-                      <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-                        <form action="/projects/{{ project.id }}/bom/{{ ln.bom.id }}/update" method="POST" style="margin: 0; display: inline-flex; gap: 4px; align-items: center;">
+                      <div class="project-bom-actions-row">
+                        <form action="/projects/{{ project.id }}/bom/{{ ln.bom.id }}/update" method="POST" class="project-bom-update-form">
                           <label for="bom-qty-{{ ln.bom.id }}" class="visually-hidden">{{ t("projects.col_required") }}</label>
-                          <input type="number" inputmode="decimal" step="any" min="0.01" id="bom-qty-{{ ln.bom.id }}" name="required_quantity" value="{{ ln.required | qty }}" class="mono" style="inline-size: 76px;" required>
+                          <input type="number" inputmode="decimal" step="any" min="0.01" id="bom-qty-{{ ln.bom.id }}" name="required_quantity" value="{{ ln.required | qty }}" class="mono project-bom-qty-input" required>
                           <input type="hidden" name="notes" value="{{ ln.bom.notes or '' }}">
-                          <button type="submit" class="btn" style="min-block-size: 36px;">{{ t("projects.update_qty_btn") }}</button>
+                          <button type="submit" class="btn project-bom-action-btn">{{ t("projects.update_qty_btn") }}</button>
                         </form>
                         {% if ln.shortage > 0 and ln.item.restock_status.value == "OK" %}
                           <form action="/projects/{{ project.id }}/restock-shortages" method="POST" style="margin: 0;">
                             <input type="hidden" name="bom_id" value="{{ ln.bom.id }}">
-                            <button type="submit" class="btn" style="min-block-size: 36px;" title="{{ t('projects.restock_line_btn') }}">
+                            <button type="submit" class="btn project-bom-action-btn" title="{{ t('projects.restock_line_btn') }}">
                               {{ icon("shopping-cart", size=14) }} <span>{{ t("projects.restock_line_btn") }}</span>
                             </button>
                           </form>
                         {% endif %}
-                        <form action="/projects/{{ project.id }}/bom/{{ ln.bom.id }}/delete" method="POST" style="margin: 0 0 0 4px;">
-                          <button type="submit" class="btn btn-icon-compact" aria-label="{{ t('projects.remove_line_btn') }}: {{ ln.item.name }}" title="{{ t('projects.remove_line_btn') }}">{{ icon("trash", size=15) }}</button>
+                        <form action="/projects/{{ project.id }}/bom/{{ ln.bom.id }}/delete" method="POST" style="margin: 0;">
+                          <button type="submit" class="btn btn-icon-compact project-bom-delete-btn" aria-label="{{ t('projects.remove_line_btn') }}: {{ ln.item.name }}" title="{{ t('projects.remove_line_btn') }}">{{ icon("trash", size=15) }}</button>
                         </form>
                       </div>
                     </td>
