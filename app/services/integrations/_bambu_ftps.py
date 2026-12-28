@@ -274,6 +274,7 @@ def parse_gcode_layer_cumulative_g(
         else:
             g_per_mm_by_fid[fil.filament_id] = DEFAULT_G_PER_MM_175_PLA
 
+    known_fids = {fil.filament_id for fil in filaments}
     relative_e = False
     prev_e = 0.0
     current_layer = 0
@@ -327,14 +328,18 @@ def parse_gcode_layer_cumulative_g(
 
         m_tool = _TOOL_RE.match(line)
         if m_tool:
-            current_fid = int(m_tool.group(1)) + 1
+            tool_idx = int(m_tool.group(1))
+            cand_fid = tool_idx + 1
+            if tool_idx < 250 and (not known_fids or cand_fid in known_fids):
+                current_fid = cand_fid
             continue
 
         m_m620 = _M620_RE.match(line)
         if m_m620:
             slot_idx = int(m_m620.group(1))
-            if 0 <= slot_idx < 250:
-                current_fid = slot_idx + 1
+            cand_fid = slot_idx + 1
+            if 0 <= slot_idx < 250 and (not known_fids or cand_fid in known_fids):
+                current_fid = cand_fid
             continue
 
         if line.startswith("G1 ") or line.startswith("G0 "):
@@ -467,9 +472,10 @@ def _download_3mf_sync(
             except ftplib.error_perm:
                 continue
 
-        # Fallback: scan /cache and / for matching or latest .gcode.3mf
+        # Fallback: scan /cache, /, and /sdcard for matching .gcode.3mf
         sn_lower = (subtask_name or "").strip().lower()
-        for directory in ("/cache", "/"):
+        seen_files: list[str] = []
+        for directory in ("/cache", "/", "/sdcard"):
             try:
                 entries = ftp.nlst(directory)
             except ftplib.error_perm:
@@ -479,9 +485,9 @@ def _download_3mf_sync(
                 for e in entries
                 if e.lower().endswith((".gcode.3mf", ".3mf"))
             ]
+            seen_files.extend(three_mfs)
             if not three_mfs:
                 continue
-            # Prefer name match if subtask_name is available
             chosen = None
             if sn_lower:
                 stem = re.sub(r"\.(gcode\.3mf|3mf|gcode)$", "", sn_lower)
@@ -489,13 +495,18 @@ def _download_3mf_sync(
                     if stem and stem in posixpath.basename(p).lower():
                         chosen = p
                         break
-            if chosen is None:
+            elif three_mfs:
                 chosen = three_mfs[-1]
+            if chosen is None:
+                continue
             buf = io.BytesIO()
             ftp.retrbinary(f"RETR {chosen}", buf.write)
             return chosen, buf.getvalue()
 
-        raise BambuFtpsError("No matching .gcode.3mf file found on printer FTPS")
+        raise BambuFtpsError(
+            f"No matching .gcode.3mf for subtask='{subtask_name}' gcode_file='{gcode_file}' "
+            f"(found: {seen_files[:10]})"
+        )
     except (OSError, ftplib.Error, ssl.SSLError) as exc:
         raise BambuFtpsError(f"FTPS download failed: {exc}") from exc
     finally:

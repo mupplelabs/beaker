@@ -118,6 +118,7 @@ def test_parse_sliced_3mf_extracts_filaments_and_layer_cumulative_grams():
             "M83",
             "; layer num/total_layer_count: 1/3",
             "T0",
+            "T1000",  # Bambu virtual tool command must not hijack filament_id
             "G1 X10 Y10 E2000",  # 6.0 g of filament 1
             "; layer num/total_layer_count: 2/3",
             "G1 X20 Y20 E3000",  # +9.0 g = 15.0 g of filament 1

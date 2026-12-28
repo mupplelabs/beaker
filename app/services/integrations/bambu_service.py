@@ -856,6 +856,14 @@ class BambuService:
 
             if grams is not None and grams >= MIN_DEDUCTION_THRESHOLD_G:
                 slot.used_g = round(grams, 1)
+                logger.info(
+                    "Bambu FTPS %s (%s): mapped filament %s -> AMS slot %s (%.1fg)",
+                    snapshot.gcode_state,
+                    snapshot.job_id or snapshot.subtask_name,
+                    fil.filament_id,
+                    slot.slot,
+                    slot.used_g,
+                )
 
     @classmethod
     async def process_event(
@@ -969,6 +977,13 @@ class BambuService:
                             for old_k in list(sliced_job_cache.keys())[:-10]:
                                 sliced_job_cache.pop(old_k, None)
                         sliced_cache_dirty = True
+                        logger.info(
+                            "Bambu FTPS cached .gcode.3mf for %s (%s): file=%s filaments=%s",
+                            printer_id,
+                            cache_key,
+                            sliced_job.file_path,
+                            [(f.filament_id, f.material, f.used_g) for f in sliced_job.filaments],
+                        )
                     except Exception as exc:
                         logger.warning(
                             "Bambu FTPS .gcode.3mf fetch skipped for %s (%s): %s",
