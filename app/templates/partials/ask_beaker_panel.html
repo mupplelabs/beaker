@@ -3,45 +3,12 @@
   class="assistant-panel"
   :class="{ 'is-drag-over': dragOver }"
   x-data="beakerAssistant()"
+  data-web-available="{{ 'true' if assistant_web_search_enabled else 'false' }}"
   @dragover.prevent="dragOver = true"
   @dragleave.prevent="dragOver = false"
   @drop.prevent="handleDrop($event)"
   data-testid="ask-beaker-panel"
 >
-  <div class="assistant-toolbar">
-    <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-      <span class="badge mono" title="Unified SQLite FTS5 Index (LMWiki, Guides, Datasheets, E-Books)">
-        {{ icon("database", size=12) }}
-        <span>FTS5: Wiki · Guides · PDF · Books</span>
-      </span>
-      {% if assistant_web_search_enabled %}
-        <span class="badge badge-info mono" data-testid="assistant-web-badge">
-          {{ icon("globe", size=12) }}
-          <span>{{ t("assistant.web_enabled_badge") }}</span>
-        </span>
-      {% else %}
-        <span class="badge mono" data-testid="assistant-offline-badge">
-          {{ icon("lock", size=12) }}
-          <span>{{ t("assistant.offline_badge") }}</span>
-        </span>
-      {% endif %}
-    </div>
-    {% if not hide_panel_clear_btn %}
-      <button
-        type="button"
-        class="btn btn-icon-compact wb-touch-btn-icon"
-        @click="clearConfirmOpen = !clearConfirmOpen"
-        :aria-expanded="clearConfirmOpen ? 'true' : 'false'"
-        x-show="messages.length > 0"
-        :disabled="sending"
-        title="{{ t('assistant.clear_chat') }}"
-        aria-label="{{ t('assistant.clear_chat') }}"
-      >
-        {{ icon("trash", size=15) }}
-      </button>
-    {% endif %}
-  </div>
-
   <div
     x-show="clearConfirmOpen && messages.length > 0"
     x-cloak
@@ -101,19 +68,40 @@
           msg.status === 'error' ? 'assistant-msg-error' : ''
         ]"
       >
-        <template x-if="msg.role === 'assistant'">
-          <span class="assistant-bot-avatar" aria-hidden="true">
-            {{ icon("bot", size=18) }}
-          </span>
-        </template>
         <div
           class="assistant-msg-bubble"
           :class="{ 'is-error': msg.status === 'error' }"
           :role="msg.status === 'error' ? 'alert' : null"
           :data-testid="msg.status === 'error' ? 'assistant-error-msg' : null"
         >
+          <template x-if="msg.role === 'assistant' && ((msg.tool_calls && msg.tool_calls.length > 0) || msg.thinking)">
+            <details class="assistant-process-bar" data-testid="assistant-process-bar">
+              <summary class="assistant-process-summary" x-text="formatProcessSummary(msg)"></summary>
+              <div class="assistant-process-body mono">
+                <template x-if="msg.tool_calls && msg.tool_calls.length > 0">
+                  <div class="assistant-process-steps">
+                    <template x-for="(tc, tIdx) in msg.tool_calls" :key="tIdx">
+                      <div class="assistant-process-step" :class="{ 'is-error': tc.ok === false }">
+                        <span class="assistant-process-step-name" x-text="tc.tool"></span>
+                        <span class="assistant-process-step-status" x-text="tc.status_label || (tc.ok === false ? 'Error' : 'OK')"></span>
+                        <template x-if="tc.duration_ms">
+                          <span class="assistant-process-step-dur" x-text="formatStepDuration(tc.duration_ms)"></span>
+                        </template>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+                <template x-if="msg.thinking">
+                  <div class="assistant-process-think" x-text="msg.thinking"></div>
+                </template>
+              </div>
+            </details>
+          </template>
           <template x-if="msg.role === 'assistant'">
             <div class="assistant-msg-content-row">
+              <span class="assistant-bot-avatar" aria-hidden="true">
+                {{ icon("bot", size=16) }}
+              </span>
               <template x-if="msg.status === 'error'">
                 <span class="assistant-msg-error-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -186,16 +174,6 @@
                 </svg>
                 <span>{{ t("assistant.retry_btn") }}</span>
               </button>
-            </div>
-          </template>
-
-          <template x-if="msg.tool_calls && msg.tool_calls.length > 0">
-            <div class="assistant-tool-pills">
-              <template x-for="(tc, tIdx) in msg.tool_calls" :key="tIdx">
-                <span class="badge mono" style="font-size: 0.68rem;">
-                  <span x-text="tc.tool"></span>
-                </span>
-              </template>
             </div>
           </template>
 
@@ -302,7 +280,7 @@
     <div x-show="sending" x-cloak class="assistant-msg assistant-msg-bot">
       <div class="assistant-msg-bubble" style="display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary);">
         <span class="spinner" aria-hidden="true"></span>
-        <span>{{ t("assistant.thinking") }}</span>
+        <span x-text="loadingStatusText" data-testid="assistant-loading-status"></span>
       </div>
     </div>
     </div>
@@ -331,59 +309,83 @@
     </template>
   </div>
 
-  <form class="assistant-composer" x-id="['ask-beaker-input']" @submit.prevent="sendMessage()">
-    <input
-      type="file"
-      x-ref="fileInput"
-      class="sr-only"
-      multiple
-      accept="image/*,.pdf,.csv,.tsv,.txt,.bom"
-      @change="handleFileSelect($event)"
-      data-testid="assistant-file-input"
-    >
-    <button
-      type="button"
-      class="btn btn-icon-compact wb-touch-btn-icon hide-on-mobile"
-      :disabled="sending"
-      @click="$refs.fileInput && $refs.fileInput.click()"
-      title="{{ t('assistant.attach_file') }}"
-      aria-label="{{ t('assistant.attach_file') }}"
-      data-testid="assistant-upload-btn"
-    >
-      {{ icon("paperclip", size=16) }}
-    </button>
-    <label class="sr-only" :for="$id('ask-beaker-input')">{{ t("assistant.input_placeholder") }}</label>
-    <input
-      :id="$id('ask-beaker-input')"
-      name="assistant_prompt"
-      type="text"
-      class="form-input assistant-input"
-      x-model="draft"
-      :disabled="sending"
-      placeholder="{{ t('assistant.input_placeholder') }}"
-      autocomplete="off"
-    >
-    <button
-      type="button"
-      class="btn btn-danger wb-touch-btn"
-      x-show="sending"
-      x-cloak
-      @click="abortRequest()"
-      aria-label="{{ t('assistant.stop_btn') }}"
-      data-testid="assistant-stop-btn"
-    >
-      {{ icon("square", size=14) }}
-      <span>{{ t("assistant.stop_btn") }}</span>
-    </button>
-    <button
-      type="submit"
-      class="btn btn-primary wb-touch-btn"
-      x-show="!sending"
-      :disabled="sending || (!draft.trim() && attachments.length === 0)"
-      aria-label="{{ t('assistant.send_btn') }}"
-    >
-      {{ icon("arrow-up", size=16) }}
-      <span>{{ t("assistant.send_btn") }}</span>
-    </button>
-  </form>
+  <div class="assistant-composer-wrap">
+    <form class="assistant-composer" x-id="['ask-beaker-input']" @submit.prevent="sendMessage()">
+      <input
+        type="file"
+        x-ref="fileInput"
+        class="sr-only"
+        multiple
+        accept="image/*,.pdf,.csv,.tsv,.txt,.bom"
+        @change="handleFileSelect($event)"
+        data-testid="assistant-file-input"
+      >
+      <div class="assistant-composer-input-row">
+        <label class="sr-only" :for="$id('ask-beaker-input')">{{ t("assistant.input_placeholder") }}</label>
+        <input
+          :id="$id('ask-beaker-input')"
+          name="assistant_prompt"
+          type="text"
+          class="assistant-input"
+          x-model="draft"
+          :disabled="sending"
+          placeholder="{{ t('assistant.input_placeholder') }}"
+          autocomplete="off"
+        >
+      </div>
+      <div class="assistant-composer-actions">
+        <div class="assistant-composer-actions-left">
+          <button
+            type="button"
+            class="assistant-composer-icon-btn"
+            :disabled="sending"
+            @click="$refs.fileInput && $refs.fileInput.click()"
+            title="{{ t('assistant.attach_file') }}"
+            aria-label="{{ t('assistant.attach_file') }}"
+            data-testid="assistant-upload-btn"
+          >
+            {{ icon("paperclip", size=16) }}
+          </button>
+          <button
+            type="button"
+            class="assistant-web-chip"
+            :class="{ 'is-active': webSearchAvailable && webSearchEnabled }"
+            :disabled="!webSearchAvailable || sending"
+            :aria-pressed="(webSearchAvailable && webSearchEnabled) ? 'true' : 'false'"
+            @click="toggleWebSearch()"
+            :title="webSearchAvailable ? '{{ t('assistant.web_enabled_badge') }}' : '{{ t('assistant.offline_badge') }}'"
+            data-testid="assistant-web-toggle"
+          >
+            {{ icon("globe", size=13) }}
+            <span>{{ t("assistant.web_toggle") }}</span>
+          </button>
+        </div>
+        <div class="assistant-composer-actions-right">
+          <button
+            type="button"
+            class="assistant-send-circle assistant-stop-circle"
+            x-show="sending"
+            x-cloak
+            @click="abortRequest()"
+            title="{{ t('assistant.stop_btn') }}"
+            aria-label="{{ t('assistant.stop_btn') }}"
+            data-testid="assistant-stop-btn"
+          >
+            {{ icon("square", size=13) }}
+          </button>
+          <button
+            type="submit"
+            class="assistant-send-circle"
+            x-show="!sending"
+            :disabled="sending || (!draft.trim() && attachments.length === 0)"
+            title="{{ t('assistant.send_btn') }}"
+            aria-label="{{ t('assistant.send_btn') }}"
+            data-testid="assistant-send-btn"
+          >
+            {{ icon("arrow-up", size=16) }}
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
 </div>

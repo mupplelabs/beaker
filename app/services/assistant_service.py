@@ -9,6 +9,7 @@ emit HMAC-signed UI confirmation buttons instead of performing unconfirmed write
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import copy
 import hashlib
@@ -23,7 +24,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -31,12 +32,14 @@ from app.config import get_settings
 from app.models import (
     AiUsageLog,
     AssistantMessage,
+    AssistantThread,
     Item,
     ItemStock,
     RestockStatus,
     StorageLocation,
     TransactionReason,
     User,
+    utcnow,
 )
 from app.services.auth_service import CurrentUserContext
 from app.services.eseries_stock_service import ESeriesStockService
@@ -104,6 +107,8 @@ class AssistantReply:
     model: str = ""
     status: str = "ok"
     debug_info: dict[str, Any] | None = None
+    thread_id: int | None = None
+    thinking: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -115,6 +120,10 @@ class AssistantReply:
             "model": self.model,
             "status": self.status,
         }
+        if self.thread_id is not None:
+            out["thread_id"] = self.thread_id
+        if self.thinking:
+            out["thinking"] = self.thinking
         if self.debug_info:
             out["debug_info"] = self.debug_info
         return out
@@ -2010,6 +2019,11 @@ class AssistantService:
         return (
             "You are Beaker, the concise, practical Makerspace & Electronics Workshop Assistant for BEAKER.\n"
             f"- Respond in {lang_hint} unless the user asks in another language.\n"
+            "- STRICT ANTI-HALLUCINATION RULES:\n"
+            "  * Never invent or guess URLs, item IDs, storage locations, or stock quantities from memory.\n"
+            "  * Every external URL you output must appear verbatim in a tool result from this turn (`web_search`, `fetch_allowed_page`, `search_inventory`, `search_knowledge`, `search_wiki`, etc.).\n"
+            "  * If a tool returns no results (`No matches found`), fails, or does not contain the requested information, answer honestly and clearly (e.g., \"Ich habe dazu keine Informationen gefunden.\" / \"I could not find any information on that.\") without fabricating gaps.\n"
+            "  * Always cite the source for facts (Item ID, Wiki slug, or retrieved URL).\n"
             "- Always query tools (`search_inventory`, `get_location_contents`, `check_project_bom`, "
             "`search_knowledge`, `get_beaker_help`, `find_matching_parts_for_spec`) instead of guessing stock levels, bin locations, or datasheet ratings.\n"
             "- Controlled action tools (`trigger_pick_by_light`, `add_to_restock_list`, `create_project_draft`, `propose_wiki_page`, "
@@ -2035,6 +2049,246 @@ class AssistantService:
         return uid if existing is not None else None
 
     @staticmethod
+    def _serialize_thread(row: AssistantThread) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "user_id": row.user_id,
+            "title": row.title,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        }
+
+    _background_title_tasks: set[asyncio.Task[Any]] = set()
+
+    @staticmethod
+    def _default_thread_title(locale: str = "en") -> str:
+        return "Neuer Chat" if str(locale).lower().startswith("de") else "New Chat"
+
+    @staticmethod
+    def _generate_thread_title(message: str, fallback: str = "Neuer Chat") -> str:
+        clean = " ".join(str(message or "").strip().split())
+        if not clean:
+            return fallback
+
+        lead_in_re = re.compile(
+            r"^(?:"
+            r"(?:hey|hi|hallo)\s+beaker[,:\s]+|"
+            r"ich\s+(?:möchte|moechte|würde|wuerde|will)\s+(?:gerne\s+|gern\s+|mal\s+|bitte\s+)*|"
+            r"(?:kannst|könntest|koenntest)\s+du\s+(?:mir\s+|mal\s+|bitte\s+)*|"
+            r"(?:zeig|zeige|such|suche|find|finde|erklär|erklaer|erkläre|erklaere)\s+(?:mir\s+|mal\s+|bitte\s+)*|"
+            r"hilf\s+mir\s+(?:bitte\s+|mal\s+)*(?:bei|mit)?\s*|"
+            r"(?:wie\s+(?:kann\s+ich|funktioniert|macht\s+man)|was\s+ist|wo\s+finde\s+ich)\s+|"
+            r"i\s+(?:would\s+like\s+to|want\s+to)\s+|"
+            r"(?:can|could)\s+you\s+(?:please\s+|help\s+me\s+(?:with\s+)?)?|"
+            r"(?:show|tell|find)\s+me\s+|"
+            r"(?:how\s+(?:do\s+i|to)|what\s+is|where\s+(?:is|can\s+i\s+find))\s+|"
+            r"(?:bitte|please)\s+"
+            r")+",
+            flags=re.IGNORECASE,
+        )
+        stripped = lead_in_re.sub("", clean).strip()
+        if stripped and stripped != clean:
+            stripped = re.sub(
+                r"^(?:der|die|das|den|dem|des|ein|eine|einen|einem|einer|the|a|an)\s+",
+                "",
+                stripped,
+                flags=re.IGNORECASE,
+            ).strip()
+
+        candidate = stripped if len(stripped.split()) >= 2 else clean
+        words = candidate.split(" ")
+        title = " ".join(words[:6]).rstrip(".,;:!?")
+        if not title:
+            title = " ".join(clean.split(" ")[:6]).rstrip(".,;:!?") or fallback
+        elif len(words) > 6:
+            title = f"{title}…"
+        if title and title[0].islower():
+            title = title[0].upper() + title[1:]
+        return title[:80]
+
+    @classmethod
+    def _clean_llm_thread_title(cls, raw_title: str) -> str:
+        text, _ = cls._extract_thinking_blocks(str(raw_title or ""))
+        first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        first_line = re.sub(r"^#+\s*", "", first_line)
+        first_line = " ".join(first_line.split()).strip(" \"'`«»„“”.,;:!?")
+        return first_line[:60]
+
+    @classmethod
+    async def _refine_thread_title_with_llm(
+        cls,
+        thread_id: int,
+        expected_current_title: str,
+        user_message: str,
+        assistant_reply: str,
+        locale: str = "en",
+    ) -> None:
+        """Refine a newly created thread's title in the background via a tiny no-tool LLM call."""
+        from app.database import get_session_factory
+
+        async def _noop_tool(_name: str, _args: dict[str, Any]) -> dict[str, Any]:
+            return {"ok": False}
+
+        is_de = str(locale).lower().startswith("de")
+        sys_prompt = (
+            "Erstelle einen prägnanten Chat-Titel in 2 bis 5 Wörtern (in der Sprache der Frage). "
+            "Gib NUR den Titel aus, ohne Anführungszeichen, Emojis oder Satzpunkt."
+            if is_de
+            else "Generate a concise 2 to 5 word chat title matching the user's language. "
+            "Output ONLY the title, with no quotes, emojis, or trailing punctuation."
+        )
+        user_snippet = " ".join(str(user_message or "").split())[:280]
+        reply_snippet = " ".join(str(assistant_reply or "").split())[:280]
+        turns = [{"role": "user", "content": f"User: {user_snippet}\nAssistant: {reply_snippet}"}]
+
+        try:
+            session_factory = get_session_factory()
+            async with session_factory() as session:
+                llm_cfg = await SettingsService.get_effective_llm_config(session)
+                if cls._llm_driver_override is not None:
+                    raw_title, _, _ = await cls._llm_driver_override(
+                        [{"role": "system", "content": sys_prompt}, *turns],
+                        [],
+                        _noop_tool,
+                        llm_cfg,
+                    )
+                elif llm_cfg.provider == "gemini":
+                    raw_title, _, _, _ = await cls._run_gemini_tool_loop(
+                        sys_prompt, turns, [], _noop_tool, llm_cfg
+                    )
+                elif llm_cfg.provider == "anthropic":
+                    raw_title, _, _, _ = await cls._run_anthropic_tool_loop(
+                        sys_prompt, turns, [], _noop_tool, llm_cfg
+                    )
+                else:
+                    raw_title, _, _, _ = await cls._run_openai_tool_loop(
+                        [{"role": "system", "content": sys_prompt}, *turns],
+                        [],
+                        _noop_tool,
+                        llm_cfg,
+                    )
+                refined = cls._clean_llm_thread_title(raw_title)
+                if not refined or len(refined) < 2:
+                    return
+                row = await session.get(AssistantThread, thread_id)
+                if row is not None and row.title == expected_current_title:
+                    row.title = refined
+                    session.add(row)
+                    await session.commit()
+        except Exception as exc:
+            logger.debug("Background thread title refinement skipped: %s", exc)
+
+    @classmethod
+    async def list_threads(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+    ) -> list[dict[str, Any]]:
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        cond = (
+            AssistantThread.user_id.is_(None)
+            if eff_uid is None
+            else AssistantThread.user_id == eff_uid
+        )
+        stmt = (
+            select(AssistantThread)
+            .where(cond)
+            .order_by(AssistantThread.updated_at.desc(), AssistantThread.id.desc())
+        )
+        rows = list((await session.execute(stmt)).scalars().all())
+        return [cls._serialize_thread(r) for r in rows]
+
+    @classmethod
+    async def _enforce_thread_cap(
+        cls,
+        session: AsyncSession,
+        eff_uid: int | None,
+        max_threads: int,
+    ) -> None:
+        cond = (
+            AssistantThread.user_id.is_(None)
+            if eff_uid is None
+            else AssistantThread.user_id == eff_uid
+        )
+        stmt = (
+            select(AssistantThread)
+            .where(cond)
+            .order_by(AssistantThread.updated_at.asc(), AssistantThread.id.asc())
+        )
+        rows = list((await session.execute(stmt)).scalars().all())
+        excess = len(rows) - max(1, int(max_threads))
+        if excess > 0:
+            to_delete_ids = [r.id for r in rows[:excess] if r.id is not None]
+            if to_delete_ids:
+                await session.execute(
+                    delete(AssistantMessage).where(AssistantMessage.thread_id.in_(to_delete_ids))
+                )
+                await session.execute(
+                    delete(AssistantThread).where(AssistantThread.id.in_(to_delete_ids))
+                )
+
+    @classmethod
+    async def create_thread(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        *,
+        title: str | None = None,
+        locale: str = "en",
+    ) -> dict[str, Any]:
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        cfg = await SettingsService.get_effective_assistant_config(session)
+        now_dt = utcnow()
+        clean_title = " ".join(str(title or "").strip().split())[:120] or cls._default_thread_title(locale)
+        row = AssistantThread(
+            user_id=eff_uid,
+            title=clean_title,
+            created_at=now_dt,
+            updated_at=now_dt,
+        )
+        session.add(row)
+        await session.flush()
+        await cls._enforce_thread_cap(session, eff_uid, cfg.max_threads_per_user)
+        await session.commit()
+        await session.refresh(row)
+        return cls._serialize_thread(row)
+
+    @classmethod
+    async def _get_owned_thread(
+        cls,
+        session: AsyncSession,
+        eff_uid: int | None,
+        thread_id: int,
+    ) -> AssistantThread | None:
+        cond = (
+            AssistantThread.user_id.is_(None)
+            if eff_uid is None
+            else AssistantThread.user_id == eff_uid
+        )
+        stmt = select(AssistantThread).where(AssistantThread.id == thread_id, cond)
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    @classmethod
+    async def delete_thread(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        thread_id: int,
+    ) -> bool:
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        thread = await cls._get_owned_thread(session, eff_uid, thread_id)
+        if thread is None:
+            return False
+        await session.execute(
+            delete(AssistantMessage).where(AssistantMessage.thread_id == thread_id)
+        )
+        await session.execute(
+            delete(AssistantThread).where(AssistantThread.id == thread_id)
+        )
+        await session.commit()
+        return True
+
+    @staticmethod
     def _serialize_message(row: AssistantMessage) -> dict[str, Any]:
         raw_meta = row.tool_calls_json
         tool_calls: list[dict[str, Any]] = []
@@ -2042,6 +2296,7 @@ class AssistantService:
         proposed_actions: list[dict[str, Any]] = []
         status = "ok"
         debug_info: dict[str, Any] | None = None
+        thinking: str | None = None
         if isinstance(raw_meta, dict):
             tool_calls = list(raw_meta.get("tool_calls") or [])
             citations = list(raw_meta.get("citations") or [])
@@ -2049,6 +2304,8 @@ class AssistantService:
                 status = str(raw_meta["status"])
             if isinstance(raw_meta.get("debug_info"), dict):
                 debug_info = dict(raw_meta["debug_info"])
+            if raw_meta.get("thinking"):
+                thinking = str(raw_meta["thinking"])
             for raw_act in list(raw_meta.get("proposed_actions") or []):
                 if isinstance(raw_act, dict):
                     act_copy = dict(raw_act)
@@ -2059,11 +2316,13 @@ class AssistantService:
             tool_calls = list(raw_meta)
         return {
             "id": row.id,
+            "thread_id": row.thread_id,
             "user_id": row.user_id,
             "role": row.role,
             "content": row.content,
             "status": status,
             "debug_info": debug_info,
+            "thinking": thinking,
             "tool_calls": tool_calls,
             "citations": citations,
             "proposed_actions": proposed_actions,
@@ -2077,6 +2336,7 @@ class AssistantService:
         session: AsyncSession,
         current_user: CurrentUserContext,
         *,
+        thread_id: int | None = None,
         limit: int = 200,
         include_tool_messages: bool = False,
     ) -> list[dict[str, Any]]:
@@ -2087,6 +2347,28 @@ class AssistantService:
             else AssistantMessage.user_id == eff_uid
         )
         filters = [cond]
+        if thread_id is not None:
+            owned = await cls._get_owned_thread(session, eff_uid, int(thread_id))
+            if owned is None:
+                return []
+            filters.append(AssistantMessage.thread_id == int(thread_id))
+        else:
+            # Default to the user's most recently updated thread if any exist
+            t_cond = (
+                AssistantThread.user_id.is_(None)
+                if eff_uid is None
+                else AssistantThread.user_id == eff_uid
+            )
+            latest_thread = (
+                await session.execute(
+                    select(AssistantThread)
+                    .where(t_cond)
+                    .order_by(AssistantThread.updated_at.desc(), AssistantThread.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if latest_thread is not None:
+                filters.append(AssistantMessage.thread_id == latest_thread.id)
         if not include_tool_messages:
             filters.append(AssistantMessage.role != "tool")
         if limit > 0:
@@ -2354,6 +2636,8 @@ class AssistantService:
         cls,
         session: AsyncSession,
         current_user: CurrentUserContext,
+        *,
+        thread_id: int | None = None,
     ) -> int:
         eff_uid = await cls._resolve_message_user_id(session, current_user)
         cond = (
@@ -2361,9 +2645,58 @@ class AssistantService:
             if eff_uid is None
             else AssistantMessage.user_id == eff_uid
         )
-        res = await session.execute(delete(AssistantMessage).where(cond))
+        filters = [cond]
+        if thread_id is not None:
+            owned = await cls._get_owned_thread(session, eff_uid, int(thread_id))
+            if owned is None:
+                return 0
+            filters.append(AssistantMessage.thread_id == int(thread_id))
+        res = await session.execute(delete(AssistantMessage).where(*filters))
         await session.commit()
         return int(res.rowcount or 0)
+
+    @classmethod
+    async def _resolve_or_create_thread(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        *,
+        thread_id: int | None = None,
+        locale: str = "en",
+    ) -> AssistantThread:
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        if thread_id is not None:
+            owned = await cls._get_owned_thread(session, eff_uid, int(thread_id))
+            if owned is None:
+                raise AssistantActionError("Thread not found")
+            return owned
+        t_cond = (
+            AssistantThread.user_id.is_(None)
+            if eff_uid is None
+            else AssistantThread.user_id == eff_uid
+        )
+        latest = (
+            await session.execute(
+                select(AssistantThread)
+                .where(t_cond)
+                .order_by(AssistantThread.updated_at.desc(), AssistantThread.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if latest is not None:
+            return latest
+        cfg = await SettingsService.get_effective_assistant_config(session)
+        now_dt = utcnow()
+        row = AssistantThread(
+            user_id=eff_uid,
+            title=cls._default_thread_title(locale),
+            created_at=now_dt,
+            updated_at=now_dt,
+        )
+        session.add(row)
+        await session.flush()
+        await cls._enforce_thread_cap(session, eff_uid, cfg.max_threads_per_user)
+        return row
 
     @classmethod
     async def save_turn(
@@ -2373,8 +2706,22 @@ class AssistantService:
         *,
         user_message: str,
         outcome: AssistantReply,
-    ) -> None:
+        thread_id: int | None = None,
+        locale: str = "en",
+    ) -> int:
         eff_uid = await cls._resolve_message_user_id(session, current_user)
+        thread = await cls._resolve_or_create_thread(
+            session, current_user, thread_id=thread_id, locale=locale
+        )
+        was_default_title = thread.title in ("Neuer Chat", "New Chat", "Chat")
+        if was_default_title:
+            thread.title = cls._generate_thread_title(
+                user_message, fallback=cls._default_thread_title(locale)
+            )
+        assigned_title = thread.title
+        thread.updated_at = utcnow()
+        session.add(thread)
+
         meta_payload: dict[str, Any] | None = None
         if (
             outcome.tool_calls
@@ -2382,6 +2729,7 @@ class AssistantService:
             or outcome.proposed_actions
             or outcome.status != "ok"
             or outcome.debug_info
+            or outcome.thinking
         ):
             meta_payload = {
                 "tool_calls": outcome.tool_calls,
@@ -2392,7 +2740,10 @@ class AssistantService:
                 meta_payload["status"] = outcome.status
             if outcome.debug_info:
                 meta_payload["debug_info"] = outcome.debug_info
+            if outcome.thinking:
+                meta_payload["thinking"] = outcome.thinking
         user_row = AssistantMessage(
+            thread_id=thread.id,
             user_id=eff_uid,
             role="user",
             content=user_message,
@@ -2401,6 +2752,7 @@ class AssistantService:
         session.add(user_row)
         await session.flush()
         assistant_row = AssistantMessage(
+            thread_id=thread.id,
             user_id=eff_uid,
             role="assistant",
             content=outcome.reply,
@@ -2408,6 +2760,29 @@ class AssistantService:
         )
         session.add(assistant_row)
         await session.commit()
+        saved_thread_id = int(thread.id or 0)
+        if (
+            was_default_title
+            and saved_thread_id > 0
+            and outcome.status == "ok"
+            and str(outcome.reply or "").strip()
+            and cls._llm_driver_override is None
+        ):
+            try:
+                task = asyncio.create_task(
+                    cls._refine_thread_title_with_llm(
+                        saved_thread_id,
+                        assigned_title,
+                        user_message,
+                        outcome.reply,
+                        locale=locale,
+                    )
+                )
+                cls._background_title_tasks.add(task)
+                task.add_done_callback(cls._background_title_tasks.discard)
+            except RuntimeError:
+                pass
+        return saved_thread_id
 
     @classmethod
     async def process_uploaded_file(
@@ -2497,6 +2872,8 @@ class AssistantService:
         attachments: list[dict[str, Any]] | None = None,
         locale: str = "en",
         persist_history: bool = True,
+        thread_id: int | None = None,
+        web_search: bool | None = None,
     ) -> AssistantReply:
         clean_atts = [a for a in (attachments or []) if isinstance(a, dict)][:5]
         clean_msg = (message or "").strip()
@@ -2505,6 +2882,12 @@ class AssistantService:
             clean_msg = f"Analyze attached file(s): {names}"
         if not clean_msg:
             raise ValueError("Message must not be empty")
+
+        if thread_id is not None:
+            eff_uid = await cls._resolve_message_user_id(session, current_user)
+            owned = await cls._get_owned_thread(session, eff_uid, int(thread_id))
+            if owned is None:
+                raise AssistantActionError("Thread not found")
 
         llm_prompt_msg = clean_msg[:4000]
         if clean_atts:
@@ -2521,21 +2904,26 @@ class AssistantService:
 
         llm_cfg = await SettingsService.get_effective_llm_config(session)
         assistant_cfg = await SettingsService.get_effective_assistant_config(session)
-        tools = cls.build_tool_declarations(include_web_search=assistant_cfg.can_web_search)
+        effective_web_search = bool(assistant_cfg.can_web_search) and (web_search is not False)
+        tools = cls.build_tool_declarations(include_web_search=effective_web_search)
         mcp_tools = await McpClientService.list_active_tools(session, current_user)
         if mcp_tools:
             tools.extend(mcp_tools)
         sys_prompt = cls._build_system_prompt(
             locale=locale,
             context=context,
-            web_search_on=assistant_cfg.can_web_search,
+            web_search_on=effective_web_search,
         )
 
         effective_history = history
         if not effective_history and persist_history:
             try:
                 effective_history = await cls.list_history(
-                    session, current_user, limit=20, include_tool_messages=True
+                    session,
+                    current_user,
+                    thread_id=thread_id,
+                    limit=20,
+                    include_tool_messages=True,
                 )
             except Exception:
                 effective_history = []
@@ -2552,6 +2940,7 @@ class AssistantService:
         tool_trace: list[dict[str, Any]] = []
         proposed_actions: list[ProposedAssistantAction] = []
         citations: list[AssistantCitation] = []
+        allowed_urls: set[str] = set()
 
         web_search_state: dict[str, Any] = {"count": 0, "cache": {}}
 
@@ -2566,6 +2955,7 @@ class AssistantService:
                 citations_sink=citations,
                 tool_trace=tool_trace,
                 web_search_state=web_search_state,
+                allowed_urls_sink=allowed_urls,
             )
 
         t0 = time.perf_counter()
@@ -2635,6 +3025,9 @@ class AssistantService:
                 ) from exc
             reply_text = fallback_reply
 
+        raw_reply_text, thinking_text = cls._extract_thinking_blocks(str(reply_text or ""))
+        reply_text = cls._sanitize_reply_urls(raw_reply_text, allowed_urls, locale=locale)
+
         reply_status = "ok"
         debug_info: dict[str, Any] | None = None
         if not str(reply_text or "").strip():
@@ -2678,22 +3071,176 @@ class AssistantService:
             model=llm_cfg.model,
             status=reply_status,
             debug_info=debug_info,
+            thread_id=thread_id,
+            thinking=thinking_text,
         )
         if persist_history:
             try:
-                await cls.save_turn(
+                saved_tid = await cls.save_turn(
                     session,
                     current_user,
                     user_message=clean_msg[:4000],
                     outcome=outcome,
+                    thread_id=thread_id,
+                    locale=locale,
                 )
+                outcome.thread_id = saved_tid
             except Exception as exc:
                 logger.warning("Failed to persist assistant chat turn: %s", exc)
                 await session.rollback()
 
         return outcome
 
-    # -------------------------------------------------------- Turn Tool Guard & Diagnostics
+    # -------------------------------------------------------- URL Guardrails, Thinking & Turn Tool Guard
+
+    @staticmethod
+    def _extract_thinking_blocks(text: str) -> tuple[str, str | None]:
+        """Extract `<think>...</think>` blocks from model output and strip them from reply text."""
+        if not text:
+            return "", None
+        blocks: list[str] = []
+
+        def _collect(match: re.Match[str]) -> str:
+            inner = (match.group(1) or "").strip()
+            if inner:
+                blocks.append(inner)
+            return ""
+
+        cleaned = re.sub(r"<think>(.*?)</think>", _collect, text, flags=re.IGNORECASE | re.DOTALL)
+        thinking = "\n\n".join(blocks).strip() if blocks else None
+        return cleaned.strip(), thinking
+
+    @staticmethod
+    def _extract_urls_from_obj(obj: Any, out: set[str]) -> None:
+        """Recursively collect http(s) URLs from tool result structures."""
+        if isinstance(obj, str):
+            for match in re.findall(r"https?://[^\s<>\"'`\])]+", obj):
+                cleaned = match.rstrip(".,;:!?")
+                if cleaned:
+                    out.add(cleaned)
+                    out.add(cleaned.rstrip("/"))
+        elif isinstance(obj, dict):
+            for val in obj.values():
+                AssistantService._extract_urls_from_obj(val, out)
+        elif isinstance(obj, (list, tuple, set)):
+            for item in obj:
+                AssistantService._extract_urls_from_obj(item, out)
+
+    @staticmethod
+    def _is_url_allowed(url: str, allowed_urls: set[str]) -> bool:
+        raw = str(url or "").strip()
+        if not raw:
+            return True
+        if raw.startswith("/") and not raw.startswith("//"):
+            return True
+        if raw.startswith("#"):
+            return True
+        norm = raw.rstrip(".,;:!?")
+        return norm in allowed_urls or norm.rstrip("/") in allowed_urls
+
+    @classmethod
+    def _sanitize_reply_urls(
+        cls,
+        text: str,
+        allowed_urls: set[str],
+        *,
+        locale: str = "en",
+    ) -> str:
+        """Remove or neutralize external URLs not present in this turn's tool outputs."""
+        if not text:
+            return text
+        unverified = (
+            "(Link nicht verifiziert)"
+            if str(locale).lower().startswith("de")
+            else "(Link not verified)"
+        )
+
+        def _replace_md_link(match: re.Match[str]) -> str:
+            label = match.group(1)
+            url = (match.group(2) or "").strip()
+            if not re.match(r"^https?://", url, flags=re.IGNORECASE):
+                return match.group(0)
+            if cls._is_url_allowed(url, allowed_urls):
+                return match.group(0)
+            return f"{label} {unverified}" if label else unverified
+
+        out = re.sub(r"\[([^\]]*)\]\(([^)\s]+)\)", _replace_md_link, text)
+
+        def _replace_bare_url(match: re.Match[str]) -> str:
+            full = match.group(0)
+            trimmed = full.rstrip(".,;:!?)")
+            suffix = full[len(trimmed):]
+            if cls._is_url_allowed(trimmed, allowed_urls):
+                return full
+            return f"{unverified}{suffix}"
+
+        out = re.sub(r"https?://[^\s<>\"'`\])]+", _replace_bare_url, out, flags=re.IGNORECASE)
+        return out
+
+    @staticmethod
+    def _annotate_empty_tool_result(res: dict[str, Any]) -> dict[str, Any]:
+        """Ensure empty tool results explicitly state `No matches found` for the LLM."""
+        if not isinstance(res, dict) or not res.get("ok", True):
+            return res
+        is_empty = False
+        if "count" in res and int(res.get("count") or 0) == 0:
+            is_empty = True
+        else:
+            for key in ("items", "hits", "matches", "results"):
+                if key in res and isinstance(res[key], list) and len(res[key]) == 0:
+                    is_empty = True
+                    break
+        if is_empty and not res.get("message"):
+            return {**res, "message": "No matches found"}
+        return res
+
+    @staticmethod
+    def _summarize_tool_step(
+        *,
+        tool_name: str,
+        tool_args: dict[str, Any],
+        res: dict[str, Any],
+        duration_ms: int,
+        locale: str,
+    ) -> dict[str, Any]:
+        is_de = str(locale).lower().startswith("de")
+        ok = bool(res.get("ok", True)) if isinstance(res, dict) else True
+        err = str(res.get("error") or "").strip() if isinstance(res, dict) and not ok else ""
+        compact_args: dict[str, Any] = {}
+        for k, v in (tool_args or {}).items():
+            s = str(v)
+            compact_args[str(k)] = s if len(s) <= 80 else f"{s[:77]}..."
+
+        hit_count: int | None = None
+        if isinstance(res, dict) and ok:
+            if "count" in res and res.get("count") is not None:
+                try:
+                    hit_count = int(res["count"])
+                except (TypeError, ValueError):
+                    hit_count = None
+            else:
+                for key in ("items", "hits", "matches", "results"):
+                    if key in res and isinstance(res[key], list):
+                        hit_count = len(res[key])
+                        break
+
+        if not ok:
+            status_label = (f"Fehler: {err}" if err else "Fehler") if is_de else (f"Error: {err}" if err else "Error")
+        elif hit_count is not None:
+            status_label = f"{hit_count} Treffer" if is_de else (f"{hit_count} match" if hit_count == 1 else f"{hit_count} matches")
+        else:
+            status_label = "OK"
+
+        step: dict[str, Any] = {
+            "tool": tool_name,
+            "args": compact_args,
+            "ok": ok,
+            "duration_ms": duration_ms,
+            "status_label": status_label,
+        }
+        if err:
+            step["error"] = err
+        return step
 
     @classmethod
     async def _execute_turn_tool(
@@ -2708,16 +3255,22 @@ class AssistantService:
         citations_sink: list[AssistantCitation],
         tool_trace: list[dict[str, Any]],
         web_search_state: dict[str, Any],
+        allowed_urls_sink: set[str] | None = None,
     ) -> dict[str, Any]:
         """Execute a tool call within a single turn, deduplicating and capping web_search."""
+        t_start = time.perf_counter()
         if tool_name == "web_search":
             norm_q = " ".join(str(tool_args.get("query") or "").lower().split())
             cache: dict[str, dict[str, Any]] = web_search_state.setdefault("cache", {})
             if norm_q and norm_q in cache:
-                return {**cache[norm_q], "deduplicated": True}
+                cached = {**cache[norm_q], "deduplicated": True}
+                if allowed_urls_sink is not None:
+                    cls._extract_urls_from_obj(cached, allowed_urls_sink)
+                return cached
             count = int(web_search_state.get("count") or 0)
             if count >= MAX_WEB_SEARCHES_PER_TURN:
-                return {
+                dur_ms = max(1, int((time.perf_counter() - t_start) * 1000))
+                limit_res = {
                     "ok": False,
                     "error": "web_search_limit_reached",
                     "message": (
@@ -2725,6 +3278,16 @@ class AssistantService:
                         "Synthesize an answer from the results already gathered."
                     ),
                 }
+                tool_trace.append(
+                    cls._summarize_tool_step(
+                        tool_name=tool_name,
+                        tool_args=tool_args,
+                        res=limit_res,
+                        duration_ms=dur_ms,
+                        locale=locale,
+                    )
+                )
+                return limit_res
             web_search_state["count"] = count + 1
             res = await cls.execute_tool(
                 session,
@@ -2735,9 +3298,24 @@ class AssistantService:
                 proposed_actions_sink=proposed_actions_sink,
                 citations_sink=citations_sink,
             )
+            res = cls._annotate_empty_tool_result(res)
+            dur_ms = max(1, int((time.perf_counter() - t_start) * 1000))
             if norm_q:
                 cache[norm_q] = res
-            tool_trace.append({"tool": tool_name, "args": tool_args, "ok": bool(res.get("ok", True))})
+            if allowed_urls_sink is not None:
+                cls._extract_urls_from_obj(res, allowed_urls_sink)
+                for c in citations_sink:
+                    if c.url:
+                        cls._extract_urls_from_obj(c.url, allowed_urls_sink)
+            tool_trace.append(
+                cls._summarize_tool_step(
+                    tool_name=tool_name,
+                    tool_args=tool_args,
+                    res=res,
+                    duration_ms=dur_ms,
+                    locale=locale,
+                )
+            )
             return res
 
         res = await cls.execute_tool(
@@ -2749,7 +3327,22 @@ class AssistantService:
             proposed_actions_sink=proposed_actions_sink,
             citations_sink=citations_sink,
         )
-        tool_trace.append({"tool": tool_name, "args": tool_args, "ok": bool(res.get("ok", True))})
+        res = cls._annotate_empty_tool_result(res)
+        dur_ms = max(1, int((time.perf_counter() - t_start) * 1000))
+        if allowed_urls_sink is not None:
+            cls._extract_urls_from_obj(res, allowed_urls_sink)
+            for c in citations_sink:
+                if c.url:
+                    cls._extract_urls_from_obj(c.url, allowed_urls_sink)
+        tool_trace.append(
+            cls._summarize_tool_step(
+                tool_name=tool_name,
+                tool_args=tool_args,
+                res=res,
+                duration_ms=dur_ms,
+                locale=locale,
+            )
+        )
         return res
 
     @staticmethod
@@ -2972,6 +3565,21 @@ class AssistantService:
             "synthesis_attempted": synthesis_attempted,
         }
 
+    @staticmethod
+    def _extract_gemini_text(resp: Any) -> str:
+        """Extract non-thought text parts from a Gemini response without triggering `.text` non-text warnings."""
+        cands = getattr(resp, "candidates", None) or []
+        if cands:
+            content = getattr(cands[0], "content", None)
+            parts = getattr(content, "parts", None) or []
+            if parts:
+                return "".join(
+                    str(getattr(p, "text", "") or "")
+                    for p in parts
+                    if isinstance(getattr(p, "text", None), str) and not bool(getattr(p, "thought", False))
+                )
+        return str(getattr(resp, "text", "") or "")
+
     @classmethod
     async def _run_gemini_tool_loop(
         cls,
@@ -3035,7 +3643,7 @@ class AssistantService:
                 total_c += int(getattr(s_resp.usage_metadata, "candidates_token_count", 0) or 0)
             if getattr(s_resp, "candidates", None):
                 last_finish_reason = str(getattr(s_resp.candidates[0], "finish_reason", "") or last_finish_reason)
-            return str(getattr(s_resp, "text", "") or "")
+            return cls._extract_gemini_text(s_resp)
 
         for _round in range(MAX_TOOL_ROUNDS + 1):
             is_synthesis_round = _round >= MAX_TOOL_ROUNDS
@@ -3053,7 +3661,7 @@ class AssistantService:
             if getattr(resp, "candidates", None):
                 last_finish_reason = str(getattr(resp.candidates[0], "finish_reason", "") or "")
             fcalls = getattr(resp, "function_calls", None) or []
-            text_out = str(getattr(resp, "text", "") or "")
+            text_out = cls._extract_gemini_text(resp)
             if not fcalls:
                 if text_out.strip():
                     return text_out, total_p, total_c, {

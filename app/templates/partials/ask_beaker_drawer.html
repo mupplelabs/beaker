@@ -20,46 +20,42 @@
   x-transition:enter="transition ease-out duration-150"
   x-transition:leave="transition ease-in duration-100"
 >
-  <div class="slide-drawer-header">
-    <div style="min-width: 0;">
-      <h2 id="ask-beaker-drawer-title" style="margin: 0; font-size: 1.05rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;">
+  <div class="slide-drawer-header ask-beaker-header" x-data="beakerAssistant()">
+    <div class="ask-beaker-header-left">
+      <button
+        type="button"
+        class="assistant-header-icon-btn"
+        :class="{ 'is-active': historyDrawerOpen }"
+        @click="historyDrawerOpen = !historyDrawerOpen"
+        :aria-expanded="historyDrawerOpen ? 'true' : 'false'"
+        title="{{ t('assistant.chat_history') }}"
+        aria-label="{{ t('assistant.chat_history') }}"
+        data-testid="assistant-history-toggle-btn"
+      >
+        {{ icon("menu", size=16) }}
+      </button>
+      <h2 id="ask-beaker-drawer-title" class="ask-beaker-drawer-title">
         <span class="ask-beaker-header-icon" aria-hidden="true">
-          {{ icon("bot", size=18) }}
+          {{ icon("bot", size=16) }}
         </span>
         <span>{{ t("assistant.drawer_title") }}</span>
       </h2>
-      <p class="ask-beaker-drawer-subtitle" style="margin: 2px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
-        {{ t("assistant.drawer_subtitle") }}
-      </p>
     </div>
-    <div style="display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;" x-data="beakerAssistant()">
-      <a
-        href="/help"
-        class="btn btn-icon-compact wb-touch-btn-icon"
-        title="{{ t('wiki.open_user_guide') }}"
-        aria-label="{{ t('wiki.open_user_guide') }}"
-        data-testid="assistant-open-help-btn"
-      >
-        {{ icon("help-circle", size=16) }}
-      </a>
+    <div class="ask-beaker-header-right">
       <button
         type="button"
-        class="btn btn-sm wb-touch-btn"
-        x-show="messages.length > 0"
-        x-cloak
+        class="assistant-header-icon-btn"
         :disabled="sending"
-        @click="clearConfirmOpen = !clearConfirmOpen"
-        :aria-expanded="clearConfirmOpen ? 'true' : 'false'"
-        title="{{ t('assistant.clear_chat') }}"
-        aria-label="{{ t('assistant.clear_chat') }}"
-        data-testid="assistant-clear-history-btn"
+        @click="createNewThread(); historyDrawerOpen = false"
+        title="{{ t('assistant.new_chat') }}"
+        aria-label="{{ t('assistant.new_chat') }}"
+        data-testid="assistant-new-thread-btn"
       >
-        {{ icon("trash", size=14) }}
-        <span class="hide-on-mobile">{{ t("assistant.clear_chat") }}</span>
+        {{ icon("plus", size=16) }}
       </button>
       <button
         type="button"
-        class="btn btn-icon-compact wb-touch-btn-icon hide-on-mobile"
+        class="assistant-header-icon-btn hide-on-mobile"
         @click="toggleAssistantExpanded()"
         :aria-pressed="assistantExpanded ? 'true' : 'false'"
         :title="assistantExpanded ? '{{ t('assistant.collapse_drawer') }}' : '{{ t('assistant.expand_drawer') }}'"
@@ -69,13 +65,101 @@
         <span x-show="!assistantExpanded">{{ icon("maximize", size=16) }}</span>
         <span x-show="assistantExpanded" x-cloak>{{ icon("minimize", size=16) }}</span>
       </button>
-      <button type="button" class="btn btn-icon-compact wb-touch-btn-icon" @click="closeAssistantDrawer()" aria-label="{{ t('common.close') }}">
-        {{ icon("x", size=18) }}
+      <button
+        type="button"
+        class="assistant-header-icon-btn"
+        @click="closeAssistantDrawer()"
+        title="{{ t('common.close') }}"
+        aria-label="{{ t('common.close') }}"
+        data-testid="assistant-close-btn"
+      >
+        {{ icon("x", size=16) }}
       </button>
     </div>
   </div>
 
-  <div class="slide-drawer-body slide-drawer-body-flush">
+  <div class="slide-drawer-body slide-drawer-body-flush assistant-drawer-body" x-data="beakerAssistant()">
+    <div
+      class="assistant-history-backdrop"
+      x-show="historyDrawerOpen"
+      x-cloak
+      x-transition.opacity
+      @click="historyDrawerOpen = false"
+      aria-hidden="true"
+    ></div>
+
+    <nav
+      class="assistant-history-overlay"
+      x-show="historyDrawerOpen"
+      x-cloak
+      x-transition:enter="transition ease-out duration-150"
+      x-transition:leave="transition ease-in duration-100"
+      aria-label="{{ t('assistant.chat_history') }}"
+      data-testid="assistant-history-overlay"
+    >
+      <div class="assistant-history-top">
+        <button
+          type="button"
+          class="assistant-history-new-btn"
+          :disabled="sending"
+          @click="createNewThread(); historyDrawerOpen = false"
+          data-testid="assistant-history-new-btn"
+        >
+          {{ icon("plus", size=15) }}
+          <span>{{ t("assistant.new_chat") }}</span>
+        </button>
+      </div>
+
+      <div class="assistant-history-list">
+        <template x-if="threads.length === 0">
+          <div class="assistant-history-empty">{{ t("assistant.no_threads") }}</div>
+        </template>
+        <template x-for="th in threads.slice(0, 10)" :key="th.id">
+          <div
+            class="assistant-history-item"
+            :class="{ 'is-active': Number(th.id) === Number(activeThreadId) }"
+            data-testid="assistant-history-item"
+          >
+            <button
+              type="button"
+              class="assistant-history-item-btn"
+              :disabled="sending"
+              @click="switchThread(th.id); historyDrawerOpen = false"
+              x-text="th.title"
+              :title="th.title"
+            ></button>
+            <button
+              type="button"
+              class="assistant-history-del-btn"
+              :disabled="sending"
+              @click.stop="deleteThread(th.id)"
+              title="{{ t('assistant.delete_thread') }}"
+              aria-label="{{ t('assistant.delete_thread') }}"
+              data-testid="assistant-delete-thread-btn"
+            >
+              {{ icon("trash", size=14) }}
+            </button>
+          </div>
+        </template>
+      </div>
+
+      <div class="assistant-history-footer" x-show="messages.length > 0" x-cloak>
+        <button
+          type="button"
+          class="assistant-history-clear-btn"
+          :disabled="sending"
+          @click="clearConfirmOpen = !clearConfirmOpen; historyDrawerOpen = false"
+          :aria-expanded="clearConfirmOpen ? 'true' : 'false'"
+          title="{{ t('assistant.clear_chat') }}"
+          aria-label="{{ t('assistant.clear_chat') }}"
+          data-testid="assistant-clear-history-btn"
+        >
+          {{ icon("trash", size=14) }}
+          <span>{{ t("assistant.clear_chat") }}</span>
+        </button>
+      </div>
+    </nav>
+
     {% set hide_panel_clear_btn = true %}
     {% include "partials/ask_beaker_panel.html" %}
   </div>

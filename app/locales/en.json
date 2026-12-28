@@ -2300,7 +2300,19 @@
     "retry_btn": "Retry",
     "aborted_msg": "Request aborted.",
     "action_executed_badge": "Executed",
-    "debug_details_label": "Technical details"
+    "debug_details_label": "Technical details",
+    "new_chat": "New chat",
+    "chat_history": "Chat history",
+    "no_threads": "No chats yet",
+    "web_toggle": "Web",
+    "thread_select_label": "Select chat",
+    "delete_thread": "Delete chat",
+    "process_steps_one": "step",
+    "process_steps_many": "steps",
+    "thinking_trace_label": "Reasoning",
+    "status_searching_inventory": "Searching inventory …",
+    "status_searching_web": "Searching the web …",
+    "status_formulating": "Formulating answer …"
   },
   "shortcuts": {
     "action_undone": "Action undone",

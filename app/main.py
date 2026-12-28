@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import mimetypes
+import sys
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -113,7 +114,22 @@ async def lifespan(_app: FastAPI):
         await dispose_engine()
 
 
+def _configure_logging() -> None:
+    """Configure root logging so app/service/plugin loggers format level and logger name consistently."""
+    if "pytest" in sys.modules:
+        return
+    root = logging.getLogger()
+    if not root.handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(levelname)s: [%(name)s] %(message)s",
+        )
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
 def create_app() -> FastAPI:
+    _configure_logging()
     settings = get_settings()
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     settings.avatars_dir.mkdir(parents=True, exist_ok=True)

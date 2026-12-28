@@ -41,6 +41,13 @@ class AssistantChatRequest(BaseModel):
     context: dict[str, Any] | None = None
     attachments: list[dict[str, Any]] = Field(default_factory=list)
     locale: str | None = None
+    thread_id: int | None = None
+    web_search: bool | None = None
+
+
+class AssistantThreadCreateRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    locale: str | None = None
 
 
 class AssistantConfirmRequest(BaseModel):
@@ -56,23 +63,66 @@ def _ensure_assistant_read_access(current_user: CurrentUserContext) -> None:
         )
 
 
-@router.get("/api/assistant/history")
-async def assistant_history_get_api(
+@router.get("/api/assistant/threads")
+async def assistant_threads_list_api(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
     _ensure_assistant_read_access(current_user)
-    messages = await AssistantService.list_history(session, current_user)
-    return JSONResponse(content={"ok": True, "messages": messages})
+    threads = await AssistantService.list_threads(session, current_user)
+    return JSONResponse(content={"ok": True, "threads": threads})
+
+
+@router.post("/api/assistant/threads")
+async def assistant_threads_create_api(
+    request: Request,
+    body: AssistantThreadCreateRequest | None = None,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    _ensure_assistant_read_access(current_user)
+    locale = (body.locale if body else None) or await _resolve_view_locale(request, session, current_user)
+    thread = await AssistantService.create_thread(
+        session,
+        current_user,
+        title=body.title if body else None,
+        locale=locale,
+    )
+    return JSONResponse(content={"ok": True, "thread": thread})
+
+
+@router.delete("/api/assistant/threads/{thread_id}")
+async def assistant_threads_delete_api(
+    thread_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    _ensure_assistant_read_access(current_user)
+    deleted = await AssistantService.delete_thread(session, current_user, thread_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Thread not found")
+    return JSONResponse(content={"ok": True, "deleted": True})
+
+
+@router.get("/api/assistant/history")
+async def assistant_history_get_api(
+    thread_id: int | None = None,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    _ensure_assistant_read_access(current_user)
+    messages = await AssistantService.list_history(session, current_user, thread_id=thread_id)
+    return JSONResponse(content={"ok": True, "messages": messages, "thread_id": thread_id})
 
 
 @router.delete("/api/assistant/history")
 async def assistant_history_clear_api(
+    thread_id: int | None = None,
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
     _ensure_assistant_read_access(current_user)
-    deleted = await AssistantService.clear_history(session, current_user)
+    deleted = await AssistantService.clear_history(session, current_user, thread_id=thread_id)
     return JSONResponse(content={"ok": True, "deleted": deleted})
 
 
@@ -112,7 +162,11 @@ async def assistant_chat_api(
             context=body.context,
             attachments=body.attachments,
             locale=locale,
+            thread_id=body.thread_id,
+            web_search=body.web_search,
         )
+    except AssistantActionError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except AssistantLlmUnreachableError as exc:
         hx_trigger = json.dumps(
             {

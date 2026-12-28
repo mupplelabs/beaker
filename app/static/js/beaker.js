@@ -2000,6 +2000,7 @@ document.addEventListener("alpine:init", () => {
 
     closeAssistantDrawer() {
       this.assistantDrawerOpen = false;
+      sharedAssistantStore.historyDrawerOpen = false;
     },
 
     async openItemDrawer(itemId) {
@@ -14752,6 +14753,37 @@ document.addEventListener("alpine:init", () => {
       }
     );
 
+    // 3b. Stash bare http(s):// URLs (after code spans & markdown links are stashed)
+    work = work.replace(/\bhttps?:\/\/[^\s<>"'`\]\u0000]+/gi, (rawMatch) => {
+      let url = rawMatch;
+      let suffix = "";
+      const punctMatch = url.match(/([.,;:!?]+)$/);
+      if (punctMatch) {
+        suffix = punctMatch[1] + suffix;
+        url = url.slice(0, -punctMatch[1].length);
+      }
+      while (url.endsWith(")")) {
+        const opens = (url.match(/\(/g) || []).length;
+        const closes = (url.match(/\)/g) || []).length;
+        if (closes > opens) {
+          suffix = ")" + suffix;
+          url = url.slice(0, -1);
+        } else {
+          break;
+        }
+      }
+      const punctAfterParen = url.match(/([.,;:!?]+)$/);
+      if (punctAfterParen) {
+        suffix = punctAfterParen[1] + suffix;
+        url = url.slice(0, -punctAfterParen[1].length);
+      }
+      if (!url || !isSafeAssistantHref(url)) {
+        return rawMatch;
+      }
+      const safeHref = escapeAssistantHtml(url);
+      return stash(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${safeHref}</a>`) + suffix;
+    });
+
     // 4. Escape all remaining HTML before applying inline emphasis tags
     work = formatAssistantEmphasis(escapeAssistantHtml(work));
 
@@ -15083,7 +15115,33 @@ document.addEventListener("alpine:init", () => {
     historyLoaded: false,
     historyLoading: false,
     loadedForUser: null,
+    threads: [],
+    activeThreadId: null,
+    historyDrawerOpen: false,
+    webSearchAvailable: false,
+    webSearchEnabled: false,
+    _webSearchInitialized: false,
+    loadingStatusIndex: 0,
   };
+  let assistantLoadingTimer = null;
+
+  function startAssistantLoadingStatusCycle() {
+    if (assistantLoadingTimer && typeof clearInterval === "function") clearInterval(assistantLoadingTimer);
+    sharedAssistantStore.loadingStatusIndex = 0;
+    if (typeof setInterval === "function") {
+      assistantLoadingTimer = setInterval(() => {
+        sharedAssistantStore.loadingStatusIndex = (sharedAssistantStore.loadingStatusIndex + 1) % 3;
+      }, 1600);
+    }
+  }
+
+  function stopAssistantLoadingStatusCycle() {
+    if (assistantLoadingTimer && typeof clearInterval === "function") {
+      clearInterval(assistantLoadingTimer);
+    }
+    assistantLoadingTimer = null;
+    sharedAssistantStore.loadingStatusIndex = 0;
+  }
   const sharedAssistantStore =
     typeof Alpine.reactive === "function"
       ? Alpine.reactive(rawAssistantStore)
@@ -15124,10 +15182,12 @@ document.addEventListener("alpine:init", () => {
     }));
     return {
       id: raw.id || null,
+      thread_id: raw.thread_id || null,
       role,
       content: String(raw.content || ""),
       status: raw.status || "ok",
       debug_info: raw.debug_info || null,
+      thinking: raw.thinking || null,
       tool_calls: Array.isArray(raw.tool_calls) ? raw.tool_calls : [],
       citations: Array.isArray(raw.citations) ? raw.citations : [],
       proposed_actions: proposedActions,
@@ -15135,31 +15195,66 @@ document.addEventListener("alpine:init", () => {
     };
   }
 
+  async function refreshAssistantThreads() {
+    try {
+      const resp = await fetch("/api/assistant/threads", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+      });
+      if (!resp || !resp.ok) return sharedAssistantStore.threads;
+      const data = await resp.json().catch(() => ({}));
+      const list = Array.isArray(data.threads) ? data.threads : [];
+      sharedAssistantStore.threads.splice(0, sharedAssistantStore.threads.length, ...list);
+      if (list.length > 0) {
+        const hasActive = list.some((t) => Number(t.id) === Number(sharedAssistantStore.activeThreadId));
+        if (!hasActive) {
+          sharedAssistantStore.activeThreadId = list[0].id;
+        }
+      } else {
+        sharedAssistantStore.activeThreadId = null;
+      }
+    } catch (_err) {
+      // Ignore offline errors
+    }
+    return sharedAssistantStore.threads;
+  }
+
   async function ensureAssistantHistoryLoaded(opts = {}) {
     const force = Boolean(opts && opts.force);
+    const explicitThreadId = opts && opts.threadId !== undefined ? opts.threadId : undefined;
     const userKey = detectCurrentAssistantUserKey();
     if (
       sharedAssistantStore.loadedForUser !== null &&
       sharedAssistantStore.loadedForUser !== userKey
     ) {
       sharedAssistantStore.messages.splice(0, sharedAssistantStore.messages.length);
+      sharedAssistantStore.threads.splice(0, sharedAssistantStore.threads.length);
+      sharedAssistantStore.activeThreadId = null;
       sharedAssistantStore.historyLoaded = false;
       assistantHistoryPromise = null;
     }
     if (
       !force &&
+      explicitThreadId === undefined &&
       sharedAssistantStore.historyLoaded &&
       sharedAssistantStore.loadedForUser === userKey
     ) {
       return sharedAssistantStore.messages;
     }
-    if (!force && assistantHistoryPromise) {
+    if (!force && explicitThreadId === undefined && assistantHistoryPromise) {
       return assistantHistoryPromise;
     }
     sharedAssistantStore.historyLoading = true;
     assistantHistoryPromise = (async () => {
       try {
-        const resp = await fetch("/api/assistant/history", {
+        if (explicitThreadId !== undefined) {
+          sharedAssistantStore.activeThreadId = explicitThreadId ? Number(explicitThreadId) : null;
+        } else {
+          await refreshAssistantThreads();
+        }
+        const tid = sharedAssistantStore.activeThreadId;
+        const url = tid ? `/api/assistant/history?thread_id=${encodeURIComponent(String(tid))}` : "/api/assistant/history";
+        const resp = await fetch(url, {
           method: "GET",
           headers: { Accept: "application/json" },
         });
@@ -15170,7 +15265,7 @@ document.addEventListener("alpine:init", () => {
         const loaded = (Array.isArray(data.messages) ? data.messages : [])
           .map(normalizeAssistantHistoryMessage)
           .filter(Boolean);
-        if (sharedAssistantStore.messages.length === 0 || force) {
+        if (sharedAssistantStore.messages.length === 0 || force || explicitThreadId !== undefined) {
           sharedAssistantStore.messages.splice(
             0,
             sharedAssistantStore.messages.length,
@@ -15201,6 +15296,14 @@ document.addEventListener("alpine:init", () => {
     _copyTimer: null,
 
     init() {
+      if (this.$el && this.$el.dataset && this.$el.dataset.webAvailable !== undefined) {
+        const avail = this.$el.dataset.webAvailable === "true";
+        sharedAssistantStore.webSearchAvailable = avail;
+        if (!sharedAssistantStore._webSearchInitialized) {
+          sharedAssistantStore.webSearchEnabled = avail;
+          sharedAssistantStore._webSearchInitialized = true;
+        }
+      }
       this.loadHistory().then(() => {
         if (sharedAssistantStore.messages.length > 0) {
           this.scrollToBottom();
@@ -15243,6 +15346,127 @@ document.addEventListener("alpine:init", () => {
     set clearConfirmOpen(val) {
       sharedAssistantStore.clearConfirmOpen = Boolean(val);
     },
+    get threads() {
+      return sharedAssistantStore.threads;
+    },
+    get activeThreadId() {
+      return sharedAssistantStore.activeThreadId;
+    },
+    get historyDrawerOpen() {
+      return sharedAssistantStore.historyDrawerOpen;
+    },
+    set historyDrawerOpen(val) {
+      sharedAssistantStore.historyDrawerOpen = Boolean(val);
+    },
+    get webSearchAvailable() {
+      return sharedAssistantStore.webSearchAvailable;
+    },
+    get webSearchEnabled() {
+      return sharedAssistantStore.webSearchEnabled;
+    },
+    toggleWebSearch() {
+      if (!sharedAssistantStore.webSearchAvailable || this.sending) return;
+      sharedAssistantStore.webSearchEnabled = !sharedAssistantStore.webSearchEnabled;
+    },
+    get loadingStatusText() {
+      const idx = sharedAssistantStore.loadingStatusIndex % 3;
+      const keys = [
+        ["assistant.status_searching_inventory", "Searching inventory …"],
+        ["assistant.status_searching_web", "Searching the web …"],
+        ["assistant.status_formulating", "Formulating answer …"],
+      ];
+      const [key, fallback] = keys[idx];
+      if (typeof window.beakerT === "function") {
+        const tr = window.beakerT(key);
+        if (tr && tr !== key) return tr;
+      }
+      return fallback;
+    },
+
+    formatStepDuration(ms) {
+      const num = Number(ms || 0);
+      if (!num || num <= 0) return "";
+      if (num < 1000) return `${Math.round(num)} ms`;
+      return `${(num / 1000).toFixed(1).replace(".", ",")} s`;
+    },
+
+    formatProcessSummary(msg) {
+      const steps = Array.isArray(msg && msg.tool_calls) ? msg.tool_calls : [];
+      const count = steps.length;
+      const tr = (k, fb) => {
+        if (typeof window.beakerT === "function") {
+          const val = window.beakerT(k);
+          if (val && val !== k) return val;
+        }
+        return fb;
+      };
+      if (count === 0 && msg && msg.thinking) {
+        return tr("assistant.thinking_trace_label", "Reasoning");
+      }
+      const stepLabel = count === 1
+        ? tr("assistant.process_steps_one", "step")
+        : tr("assistant.process_steps_many", "steps");
+      const names = [...new Set(steps.map((s) => s && s.tool).filter(Boolean))].slice(0, 3).join(", ");
+      const totalMs = steps.reduce((acc, s) => acc + Number((s && s.duration_ms) || 0), 0);
+      const dur = totalMs > 0 ? ` (${this.formatStepDuration(totalMs)})` : "";
+      return `${count} ${stepLabel}${names ? ` · ${names}` : ""}${dur}`;
+    },
+
+    async switchThread(threadId) {
+      if (this.sending) return;
+      const tid = Number(threadId);
+      if (!tid || tid === Number(sharedAssistantStore.activeThreadId)) return;
+      sharedAssistantStore.clearConfirmOpen = false;
+      await ensureAssistantHistoryLoaded({ force: true, threadId: tid });
+      this.scrollToBottom();
+    },
+
+    async createNewThread() {
+      if (this.sending) return;
+      try {
+        const resp = await fetch("/api/assistant/threads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        if (!resp || !resp.ok) return;
+        const data = await resp.json().catch(() => ({}));
+        if (data && data.thread && data.thread.id) {
+          await refreshAssistantThreads();
+          sharedAssistantStore.activeThreadId = data.thread.id;
+          sharedAssistantStore.messages.splice(0, sharedAssistantStore.messages.length);
+          sharedAssistantStore.clearConfirmOpen = false;
+          this.draft = "";
+        }
+      } catch (_err) {
+        // Ignore
+      }
+    },
+
+    async deleteThread(threadId) {
+      if (this.sending) return;
+      const tid = Number(threadId);
+      if (!tid) return;
+      try {
+        const resp = await fetch(`/api/assistant/threads/${encodeURIComponent(String(tid))}`, {
+          method: "DELETE",
+          headers: { Accept: "application/json" },
+        });
+        if (!resp || !resp.ok) return;
+        const wasActive = Number(sharedAssistantStore.activeThreadId) === tid;
+        await refreshAssistantThreads();
+        if (wasActive) {
+          if (sharedAssistantStore.threads.length > 0 && sharedAssistantStore.activeThreadId) {
+            await ensureAssistantHistoryLoaded({ force: true, threadId: sharedAssistantStore.activeThreadId });
+          } else {
+            sharedAssistantStore.messages.splice(0, sharedAssistantStore.messages.length);
+          }
+        }
+        sharedAssistantStore.clearConfirmOpen = false;
+      } catch (_err) {
+        // Ignore
+      }
+    },
 
     loadHistory(opts = {}) {
       return ensureAssistantHistoryLoaded(opts);
@@ -15279,7 +15503,9 @@ document.addEventListener("alpine:init", () => {
         }
       }
       try {
-        const resp = await fetch("/api/assistant/history", {
+        const tid = sharedAssistantStore.activeThreadId;
+        const url = tid ? `/api/assistant/history?thread_id=${encodeURIComponent(String(tid))}` : "/api/assistant/history";
+        const resp = await fetch(url, {
           method: "DELETE",
           headers: { Accept: "application/json" },
         });
@@ -15484,6 +15710,7 @@ document.addEventListener("alpine:init", () => {
 
     async _executeChatRequest(userEntry, text, history, readyAttachments) {
       this.sending = true;
+      startAssistantLoadingStatusCycle();
       this.scrollToBottom();
 
       const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -15498,6 +15725,10 @@ document.addEventListener("alpine:init", () => {
             history,
             context: this.detectUiContext(),
             attachments: readyAttachments,
+            thread_id: sharedAssistantStore.activeThreadId || null,
+            web_search: sharedAssistantStore.webSearchAvailable
+              ? Boolean(sharedAssistantStore.webSearchEnabled)
+              : false,
           }),
         };
         if (controller) {
@@ -15546,10 +15777,23 @@ document.addEventListener("alpine:init", () => {
             content: data.reply || "",
             status: data.status || "ok",
             debug_info: data.debug_info || null,
+            thinking: data.thinking || null,
             tool_calls: data.tool_calls || [],
             citations: data.citations || [],
             proposed_actions: actions,
           });
+          if (data.thread_id) {
+            const tid = Number(data.thread_id);
+            const activeThread = sharedAssistantStore.threads.find((t) => Number(t.id) === tid);
+            const wasNewThread = !activeThread || activeThread.title === "New Chat" || activeThread.title === "Neuer Chat";
+            sharedAssistantStore.activeThreadId = tid;
+            refreshAssistantThreads();
+            if (wasNewThread && typeof setTimeout === "function") {
+              setTimeout(() => {
+                refreshAssistantThreads();
+              }, 2500);
+            }
+          }
         }
       } catch (err) {
         if (err && err.name === "AbortError") {
@@ -15575,6 +15819,7 @@ document.addEventListener("alpine:init", () => {
         if (activeAssistantAbortController === controller) {
           activeAssistantAbortController = null;
         }
+        stopAssistantLoadingStatusCycle();
         this.sending = false;
         this.scrollToBottom();
       }
