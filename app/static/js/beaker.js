@@ -2697,12 +2697,15 @@ document.addEventListener("alpine:init", () => {
     },
 
     scanEan() {
+      const opts = {
+        mode: "barcode",
+        targetInput: "#filament-ean-input",
+        onScan: (code) => this.lookupEan(code),
+      };
       if (typeof window.openScanner === "function") {
-        window.openScanner({
-          mode: "barcode",
-          targetInput: "#filament-ean-input",
-          onScan: (code) => this.lookupEan(code),
-        });
+        window.openScanner(opts);
+      } else {
+        window.dispatchEvent(new CustomEvent("open-qr-modal", { detail: opts }));
       }
     },
 
@@ -2955,12 +2958,15 @@ document.addEventListener("alpine:init", () => {
     },
 
     scanIsbn() {
+      const opts = {
+        mode: "barcode",
+        targetInput: "#literature-isbn-input",
+        onScan: (code) => this.lookupIsbn(code),
+      };
       if (typeof window.openScanner === "function") {
-        window.openScanner({
-          mode: "barcode",
-          targetInput: "#literature-isbn-input",
-          onScan: (code) => this.lookupIsbn(code),
-        });
+        window.openScanner(opts);
+      } else {
+        window.dispatchEvent(new CustomEvent("open-qr-modal", { detail: opts }));
       }
     },
 
@@ -8363,19 +8369,22 @@ document.addEventListener("alpine:init", () => {
     },
 
     openBarcodeScanner() {
+      const opts = {
+        mode: "barcode",
+        targetInput: "#capture-barcode-input",
+        onScan: (code) => {
+          const clean = String(code || "").trim();
+          if (!clean) return;
+          this.barcodeCode = clean;
+          this.barcodeError = false;
+          this.barcodeStatus = window.beakerT("capture.barcode_detected", { code: clean });
+          this.submitBarcodeCode();
+        },
+      };
       if (typeof window.openScanner === "function") {
-        window.openScanner({
-          mode: "barcode",
-          targetInput: "#capture-barcode-input",
-          onScan: (code) => {
-            const clean = String(code || "").trim();
-            if (!clean) return;
-            this.barcodeCode = clean;
-            this.barcodeError = false;
-            this.barcodeStatus = window.beakerT("capture.barcode_detected", { code: clean });
-            this.submitBarcodeCode();
-          },
-        });
+        window.openScanner(opts);
+      } else {
+        window.dispatchEvent(new CustomEvent("open-qr-modal", { detail: opts }));
       }
     },
 
