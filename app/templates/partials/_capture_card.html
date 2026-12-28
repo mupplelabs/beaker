@@ -636,29 +636,12 @@
               type="button"
               id="capture-barcode-camera-btn"
               class="btn btn-icon-compact"
-              @click="toggleBarcodeCamera()"
-              :aria-pressed="barcodeCameraActive.toString()"
+              @click="openBarcodeScanner()"
               title="{{ t('capture.barcode_camera_btn') }}"
               aria-label="{{ t('capture.barcode_camera_btn') }}"
             >
               {{ icon("camera", size=17) }}
             </button>
-          </div>
-          <div
-            id="capture-barcode-reader"
-            class="capture-barcode-reader beaker-scan-viewport"
-            x-show="barcodeCameraActive"
-            x-cloak
-          >
-            <video class="beaker-scan-video" playsinline muted autoplay></video>
-            <div class="beaker-scan-overlay" aria-hidden="true">
-              <div class="beaker-scan-box">
-                <span class="beaker-scan-corner is-tl"></span>
-                <span class="beaker-scan-corner is-tr"></span>
-                <span class="beaker-scan-corner is-bl"></span>
-                <span class="beaker-scan-corner is-br"></span>
-              </div>
-            </div>
           </div>
           <p class="capture-domain-hint" x-show="currentBarcodeTarget" x-cloak>
             <span>{{ t("capture.barcode_target_hint") }}</span>

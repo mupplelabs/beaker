@@ -5,6 +5,9 @@
   }
   if (root) {
     root.BeakerScanner = api;
+    if (typeof window !== "undefined") {
+      root.openScanner = api.openScanner;
+    }
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
@@ -288,6 +291,7 @@
     let currentMode = normalizeMode(opts.mode || "barcode");
     let currentDetectorPromise = null;
     let active = false;
+    let sessionRunId = 0;
     let rafId = null;
     let stream = null;
     let videoEl = null;
@@ -316,6 +320,7 @@
 
     async function start() {
       if (active) return;
+      const myRunId = ++sessionRunId;
       const containerEl = resolveContainerEl();
       if (!containerEl) {
         throw new Error("Scanner container not found");
@@ -326,11 +331,14 @@
 
       currentDetectorPromise = getDetector(getFormatsForMode(currentMode));
       await currentDetectorPromise;
+      if (myRunId !== sessionRunId) return;
+
       const { video } = ensureScanElements(containerEl, currentMode);
       videoEl = video;
 
+      let acquiredStream = null;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        acquiredStream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: "environment",
             width: { ideal: 1920 },
@@ -339,14 +347,28 @@
           audio: false,
         });
       } catch (_highResErr) {
-        stream = await navigator.mediaDevices.getUserMedia({
+        acquiredStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: "environment" },
           audio: false,
         });
       }
 
+      if (myRunId !== sessionRunId) {
+        if (acquiredStream) {
+          acquiredStream.getTracks().forEach((t) => {
+            try { t.stop(); } catch (_err) {}
+          });
+        }
+        return;
+      }
+
+      stream = acquiredStream;
       videoEl.srcObject = stream;
       await videoEl.play();
+      if (myRunId !== sessionRunId) {
+        await stop();
+        return;
+      }
       active = true;
       tracker.reset();
 
@@ -403,19 +425,20 @@
     }
 
     async function stop() {
+      sessionRunId += 1;
       active = false;
       if (rafId !== null && typeof window !== "undefined") {
         window.cancelAnimationFrame(rafId);
         rafId = null;
       }
       if (stream) {
-        for (const track of stream.getTracks()) {
+        stream.getTracks().forEach((t) => {
           try {
-            track.stop();
+            t.stop();
           } catch (_err) {
             // Ignore track stop errors
           }
-        }
+        });
         stream = null;
       }
       if (videoEl) {
@@ -430,6 +453,16 @@
     }
 
     return { start, stop, setMode, getMode };
+  }
+
+  /**
+   * Open the unified global scanner modal.
+   * @param {{ mode?: "qr" | "barcode", targetInput?: string | HTMLElement, onScan?: (code: string, format: string) => void | Promise<void>, autoStart?: boolean }} [options]
+   */
+  function openScanner(options) {
+    if (typeof window === "undefined") return;
+    const opts = options && typeof options === "object" ? options : {};
+    window.dispatchEvent(new CustomEvent("open-qr-modal", { detail: opts }));
   }
 
   return {
@@ -450,5 +483,6 @@
     createConsensusTracker,
     getDetector,
     createSession,
+    openScanner,
   };
 });

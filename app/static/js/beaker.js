@@ -2327,6 +2327,8 @@ document.addEventListener("alpine:init", () => {
     statusText: window.beakerT("scanner.status_idle"),
     errorText: "",
     qrInstance: null,
+    pendingTargetInput: null,
+    pendingOnScan: null,
 
     get modalTitle() {
       return window.beakerT(
@@ -2373,16 +2375,33 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
-    openModal(event) {
+    async openModal(event) {
+      const detail = event && event.detail && typeof event.detail === "object" ? event.detail : {};
       const requestedMode =
-        event && event.detail && (event.detail.mode === "qr" || event.detail.mode === "barcode")
-          ? event.detail.mode
+        detail.mode === "qr" || detail.mode === "barcode"
+          ? detail.mode
           : this.detectDefaultMode();
+      this.pendingTargetInput = detail.targetInput || null;
+      this.pendingOnScan = typeof detail.onScan === "function" ? detail.onScan : null;
       this.setMode(requestedMode);
       const dlg = this.$refs.dialog;
       if (dlg && !dlg.open) {
         dlg.showModal();
       }
+      this.errorText = "";
+      const shouldAutoStart =
+        detail.autoStart === true ||
+        (detail.autoStart !== false && (requestedMode === "barcode" || Boolean(this.pendingTargetInput || this.pendingOnScan)));
+      if (shouldAutoStart) {
+        await this.$nextTick();
+        await this.startCamera();
+      }
+    },
+
+    async onDialogClose() {
+      await this.stopCamera();
+      this.pendingTargetInput = null;
+      this.pendingOnScan = null;
       this.errorText = "";
     },
 
@@ -2392,6 +2411,8 @@ document.addEventListener("alpine:init", () => {
       if (dlg && dlg.open) {
         dlg.close();
       }
+      this.pendingTargetInput = null;
+      this.pendingOnScan = null;
     },
 
     async startCamera() {
@@ -2422,25 +2443,54 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
+    _applyTargetInput(code) {
+      if (!this.pendingTargetInput) return;
+      const el =
+        typeof this.pendingTargetInput === "string"
+          ? document.querySelector(this.pendingTargetInput)
+          : this.pendingTargetInput;
+      if (el && typeof el === "object") {
+        el.value = code;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    },
+
     async handleDetected(decodedText, format) {
+      const clean = String(decodedText || "").trim();
+      if (!clean) return;
+
+      if (this.pendingTargetInput || this.pendingOnScan) {
+        const target = this.pendingTargetInput;
+        const callback = this.pendingOnScan;
+        this.statusText = window.beakerT("scanner.status_found", { code: clean });
+        if (target) {
+          this._applyTargetInput(clean);
+        }
+        await this.closeModal();
+        if (typeof callback === "function") {
+          await callback(clean, format);
+        }
+        return;
+      }
+
       if (
         this.mode === "barcode" &&
         window.location &&
         window.location.pathname.startsWith("/items/capture") &&
         this.detectDefaultMode() === "barcode"
       ) {
-        this.statusText = window.beakerT("scanner.status_found", { code: decodedText });
+        this.statusText = window.beakerT("scanner.status_found", { code: clean });
         await this.closeModal();
         window.dispatchEvent(
-          new CustomEvent("beaker:scanner-barcode", { detail: { code: decodedText, format } })
+          new CustomEvent("beaker:scanner-barcode", { detail: { code: clean, format } })
         );
         return;
       }
-      await this.resolveCode(decodedText);
+      await this.resolveCode(clean);
     },
 
     async stopCamera() {
-      if (this.qrInstance && this.scanning) {
+      if (this.qrInstance) {
         try {
           await this.qrInstance.stop();
         } catch (_err) {
@@ -2465,7 +2515,7 @@ document.addEventListener("alpine:init", () => {
         }
         const data = await resp.json();
         this.statusText = window.beakerT("scanner.status_found", { code: data.code || raw });
-        await this.stopCamera();
+        await this.closeModal();
         window.location.href = data.redirect_url;
       } catch (_err) {
         this.errorText = window.beakerT("scanner.error_not_found");
@@ -2474,50 +2524,15 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
-  // Domain capture flows without LLM: shared barcode camera helper
+  // Domain capture flows without LLM: Filament & Literature
   // -----------------------------------------------------------------------
-  const beakerBarcodeCamera = {
-    async start(ctx, elementId, onCode) {
-      ctx.statusError = false;
-      if (!window.BeakerScanner) {
-        ctx.statusError = true;
-        ctx.statusText = window.beakerT("scanner.error_camera");
-        return;
-      }
-      try {
-        ctx.cameraActive = true;
-        await ctx.$nextTick();
-        ctx._cam = window.BeakerScanner.createSession(elementId, {
-          onDetected: async (text) => {
-            await beakerBarcodeCamera.stop(ctx);
-            await onCode(String(text || "").trim());
-          },
-        });
-        await ctx._cam.start();
-      } catch (_err) {
-        ctx.cameraActive = false;
-        ctx.statusError = true;
-        ctx.statusText = window.beakerT("scanner.error_camera");
-      }
-    },
-    async stop(ctx) {
-      if (ctx._cam) {
-        try { await ctx._cam.stop(); } catch (_e) { /* ignore stop race */ }
-      }
-      ctx._cam = null;
-      ctx.cameraActive = false;
-    },
-  };
-
   Alpine.data("filamentCapture", () => ({
     eanInput: "",
     rfidInput: "",
     labelText: "",
     statusText: "",
     statusError: false,
-    cameraActive: false,
     nfcSupported: typeof window.NDEFReader !== "undefined",
-    _cam: null,
     catalogEnabled: false,
     catalogManufacturers: [],
     catalogManufacturer: "",
@@ -2681,9 +2696,14 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
-    async toggleCamera() {
-      if (this.cameraActive) return beakerBarcodeCamera.stop(this);
-      return beakerBarcodeCamera.start(this, "filament-barcode-reader", (code) => this.lookupEan(code));
+    scanEan() {
+      if (typeof window.openScanner === "function") {
+        window.openScanner({
+          mode: "barcode",
+          targetInput: "#filament-ean-input",
+          onScan: (code) => this.lookupEan(code),
+        });
+      }
     },
 
     catalogSwatch(item) {
@@ -2786,7 +2806,6 @@ document.addEventListener("alpine:init", () => {
         URL.revokeObjectURL(this._coverObjectUrl);
         this._coverObjectUrl = null;
       }
-      beakerBarcodeCamera.stop(this);
     },
   }));
 
@@ -2797,9 +2816,7 @@ document.addEventListener("alpine:init", () => {
     loading: false,
     found: false,
     manualOpen: false,
-    cameraActive: false,
     bypassCache: false,
-    _cam: null,
     _coverObjectUrl: null,
     coverPasteStatus: "",
     _defaultCategoryId: "",
@@ -2937,9 +2954,14 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
-    async toggleCamera() {
-      if (this.cameraActive) return beakerBarcodeCamera.stop(this);
-      return beakerBarcodeCamera.start(this, "literature-barcode-reader", (code) => this.lookupIsbn(code));
+    scanIsbn() {
+      if (typeof window.openScanner === "function") {
+        window.openScanner({
+          mode: "barcode",
+          targetInput: "#literature-isbn-input",
+          onScan: (code) => this.lookupIsbn(code),
+        });
+      }
     },
 
     destroy() {
@@ -2951,7 +2973,6 @@ document.addEventListener("alpine:init", () => {
         URL.revokeObjectURL(this._coverObjectUrl);
         this._coverObjectUrl = null;
       }
-      beakerBarcodeCamera.stop(this);
     },
   }));
 
@@ -8227,8 +8248,6 @@ document.addEventListener("alpine:init", () => {
     barcodeCode: "",
     barcodeStatus: "",
     barcodeError: false,
-    barcodeCameraActive: false,
-    _barcodeCam: null,
 
     get currentCaptureConfig() {
       return (
@@ -8322,7 +8341,6 @@ document.addEventListener("alpine:init", () => {
       const clean = String(dom || "").trim().toLowerCase();
       if (!clean) return;
       this.captureDomain = clean;
-      this.stopBarcodeCamera();
       this.barcodeStatus = "";
       this.barcodeError = false;
       if (dom !== "electronics") {
@@ -8342,61 +8360,23 @@ document.addEventListener("alpine:init", () => {
         this.stopWebcam();
         this.dragOver = false;
       }
-      if (mode !== "barcode") {
-        this.stopBarcodeCamera();
-      }
     },
 
-    async toggleBarcodeCamera() {
-      if (this.barcodeCameraActive) {
-        await this.stopBarcodeCamera();
-      } else {
-        await this.startBarcodeCamera();
-      }
-    },
-
-    async startBarcodeCamera() {
-      this.barcodeError = false;
-      this.barcodeStatus = "";
-      if (!window.BeakerScanner) {
-        this.barcodeError = true;
-        this.barcodeStatus = window.beakerT("scanner.error_camera");
-        return;
-      }
-      try {
-        this.barcodeCameraActive = true;
-        await this.$nextTick();
-        this._barcodeCam = window.BeakerScanner.createSession("capture-barcode-reader", {
-          mode: "auto",
-          onDetected: async (text) => {
-            const code = String(text || "").trim();
-            await this.stopBarcodeCamera();
-            if (code) {
-              this.barcodeCode = code;
-              this.barcodeError = false;
-              this.barcodeStatus = window.beakerT("capture.barcode_detected", { code });
-              this.submitBarcodeCode();
-            }
+    openBarcodeScanner() {
+      if (typeof window.openScanner === "function") {
+        window.openScanner({
+          mode: "barcode",
+          targetInput: "#capture-barcode-input",
+          onScan: (code) => {
+            const clean = String(code || "").trim();
+            if (!clean) return;
+            this.barcodeCode = clean;
+            this.barcodeError = false;
+            this.barcodeStatus = window.beakerT("capture.barcode_detected", { code: clean });
+            this.submitBarcodeCode();
           },
         });
-        await this._barcodeCam.start();
-      } catch (_err) {
-        this.barcodeCameraActive = false;
-        this.barcodeError = true;
-        this.barcodeStatus = window.beakerT("scanner.error_camera");
       }
-    },
-
-    async stopBarcodeCamera() {
-      if (this._barcodeCam) {
-        try {
-          await this._barcodeCam.stop();
-        } catch (_e) {
-          /* ignore stop race */
-        }
-      }
-      this._barcodeCam = null;
-      this.barcodeCameraActive = false;
     },
 
     submitBarcodeCode() {

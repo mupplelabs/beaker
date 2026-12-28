@@ -434,7 +434,9 @@ attributes:
     assert 'data-initial-mode="barcode"' in html
     assert 'data-testid="capture-barcode-section"' in html
     assert 'id="capture-barcode-input"' in html
-    assert 'id="capture-barcode-reader"' in html
+    assert 'id="capture-barcode-camera-btn"' in html
+    assert 'openBarcodeScanner()' in html
+    assert 'id="capture-barcode-reader"' not in html
     assert 'id="capture-barcode-apply-btn"' in html
     assert 'name="attr_serial_number"' in html
     assert "serial_number" in html

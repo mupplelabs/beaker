@@ -52,25 +52,36 @@ async def test_barcode_scanner_wasm_mime_and_template_playsinline(
         html = home_resp.text
         assert "/static/js/scanner.js" in html
         assert "html5-qrcode" not in html
+        assert 'id="beaker-scanner-dialog"' in html
         assert 'id="beaker-qr-reader"' in html
         assert 'data-testid="scanner-mode-switch"' in html
         assert 'data-testid="scanner-mode-qr"' in html
         assert 'data-testid="scanner-mode-barcode"' in html
+        assert "beaker-scan-live-badge" in html
+        assert "beaker-scan-cam-pill" in html
         assert "playsinline" in html
 
         capture_resp = await client.get("/items/capture")
         assert capture_resp.status_code == 200
         capture_html = capture_resp.text
-        for reader_id in ("filament-barcode-reader", "literature-barcode-reader"):
-            assert f'id="{reader_id}"' in capture_html
-        assert capture_html.count('class="beaker-scan-overlay"') >= 2
-        assert capture_html.count('class="beaker-scan-box"') >= 2
+        # Inline camera readers must not exist in Literature, Filament, or Capture Barcode tab
+        for reader_id in ("filament-barcode-reader", "literature-barcode-reader", "capture-barcode-reader"):
+            assert f'id="{reader_id}"' not in capture_html
+        # All 3 barcode entry points must exist and wire to the unified global scanner modal
+        assert 'data-testid="filament-ean-scan-btn"' in capture_html
+        assert 'data-testid="literature-isbn-scan-btn"' in capture_html
+        assert 'aria-label="ISBN scannen"' in capture_html
+        assert 'id="capture-barcode-camera-btn"' in capture_html
+        # Only the single global scanner modal viewport exists
+        assert capture_html.count('id="beaker-qr-reader"') == 1
+        assert capture_html.count('class="beaker-scan-overlay"') == 1
+        assert capture_html.count('class="beaker-scan-box"') == 1
 
         css_resp = await client.get("/static/css/beaker.css")
         assert css_resp.status_code == 200
         css_text = css_resp.text
         assert "aspect-ratio: 16 / 7" in css_text
-        assert "max-height: 200px" in css_text
+        assert "max-height: 220px" in css_text
         assert "object-fit: cover" in css_text
         assert "pointer-events: none" in css_text
         assert "rgba(0, 0, 0, 0.45)" in css_text
@@ -138,6 +149,27 @@ def test_scanner_js_no_cdn_and_helper_logic() -> None:
       tracker.evaluate("4006381333931", "ean_13", 3300),
       { code: "4006381333931", format: "ean_13" }
     );
+
+    // 4. openScanner helper dispatches open-qr-modal with options
+    assert.strictEqual(typeof S.openScanner, "function");
+    let dispatched = null;
+    global.CustomEvent = function (name, init) {
+      this.type = name;
+      this.detail = init && init.detail;
+    };
+    global.window = {
+      dispatchEvent(ev) {
+        dispatched = ev;
+      },
+    };
+    const cb = () => {};
+    S.openScanner({ mode: "barcode", targetInput: "#literature-isbn-input", onScan: cb });
+    assert.strictEqual(dispatched.type, "open-qr-modal");
+    assert.strictEqual(dispatched.detail.mode, "barcode");
+    assert.strictEqual(dispatched.detail.targetInput, "#literature-isbn-input");
+    assert.strictEqual(dispatched.detail.onScan, cb);
+    delete global.window;
+    delete global.CustomEvent;
     """
     proc = subprocess.run(
         [node_bin, "-e", script],

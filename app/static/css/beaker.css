@@ -18789,28 +18789,7 @@ body.cabinet-fs-modal-open {
 .capture-domain-hint { margin: 4px 0 0; font-size: 0.76rem; color: var(--text-secondary); }
 .capture-domain-status { margin: 0; font-size: 0.82rem; color: var(--cyan); }
 .capture-domain-status.is-error { color: var(--amber); }
-.capture-barcode-reader { position: relative; width: 100%; max-inline-size: 420px; max-height: 200px; aspect-ratio: 16 / 7; margin-top: 8px; border-radius: 0.75rem; overflow: hidden; background: #111318; }
-.capture-barcode-overlay-actions { position: absolute; top: 8px; right: 8px; z-index: 4; display: flex; gap: 6px; }
-.capture-overlay-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(17, 19, 24, 0.68);
-  backdrop-filter: blur(6px);
-  color: #f8fafc;
-  cursor: pointer;
-  padding: 0;
-  transition: background 140ms ease, border-color 140ms ease;
-}
-.capture-overlay-icon-btn:hover:not(:disabled) { background: rgba(17, 19, 24, 0.88); border-color: rgba(255, 255, 255, 0.45); }
-.capture-overlay-icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.capture-overlay-icon-btn.is-active { background: rgba(0, 229, 255, 0.28); border-color: var(--cyan); color: #fff; }
 .beaker-scan-viewport { position: relative; width: 100%; background: #111318; overflow: hidden; }
-#literature-barcode-reader:not(.is-scanning) { cursor: pointer; }
 .capture-cache-toggle {
   display: inline-flex;
   align-items: center;

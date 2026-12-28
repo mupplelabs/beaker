@@ -93,20 +93,9 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
             x-model="eanInput" @keydown.enter.prevent="lookupEan()" placeholder="4006381333931">
           <button type="button" class="btn" data-testid="filament-ean-lookup-btn" @click="lookupEan()">{{
             t("plugins.filament.ean_lookup") }}</button>
-          <button type="button" class="btn btn-icon-compact" @click="toggleCamera()"
-            :aria-pressed="cameraActive.toString()" title="{{ t('plugins.filament.capture.camera_btn') }}"
+          <button type="button" class="btn btn-icon-compact" data-testid="filament-ean-scan-btn"
+            @click="scanEan()" title="{{ t('plugins.filament.capture.camera_btn') }}"
             aria-label="{{ t('plugins.filament.capture.camera_btn') }}">{{ icon("camera", size=17) }}</button>
-        </div>
-        <div id="filament-barcode-reader" class="capture-barcode-reader beaker-scan-viewport" x-show="cameraActive" x-cloak>
-          <video class="beaker-scan-video" playsinline muted autoplay></video>
-          <div class="beaker-scan-overlay" aria-hidden="true">
-            <div class="beaker-scan-box">
-              <span class="beaker-scan-corner is-tl"></span>
-              <span class="beaker-scan-corner is-tr"></span>
-              <span class="beaker-scan-corner is-bl"></span>
-              <span class="beaker-scan-corner is-br"></span>
-            </div>
-          </div>
         </div>
       </div>
       <div class="field-group" style="margin-block-end: 6px;">
@@ -260,42 +249,13 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
             <span class="capture-lookup-label-full">{{ t("plugins.literature.capture.lookup_btn") }}</span>
             <span class="capture-lookup-label-compact">{{ icon("search", size=15) }}<span>Go</span></span>
           </button>
+          <button type="button" class="btn btn-icon-compact" data-testid="literature-isbn-scan-btn"
+            @click="scanIsbn()" title="ISBN scannen" aria-label="ISBN scannen">{{ icon("camera", size=17) }}</button>
         </div>
         <label class="capture-cache-toggle">
           <input type="checkbox" x-model="bypassCache" data-testid="literature-isbn-bypass-cache">
           <span>{{ t("plugins.literature.capture.bypass_cache_toggle") }}</span>
         </label>
-        <div
-          id="literature-barcode-reader"
-          class="capture-barcode-reader beaker-scan-viewport"
-          :class="{ 'is-scanning': cameraActive }"
-          :role="!cameraActive ? 'button' : null"
-          :tabindex="!cameraActive ? '0' : null"
-          :aria-label="!cameraActive ? '{{ t('plugins.filament.capture.camera_btn') }}' : null"
-          @click="if (!cameraActive) toggleCamera()"
-          @keydown.enter.prevent="if (!cameraActive) toggleCamera()"
-          @keydown.space.prevent="if (!cameraActive) toggleCamera()"
-        >
-          <video class="beaker-scan-video" playsinline muted autoplay></video>
-          <div class="beaker-scan-idle" x-show="!cameraActive" aria-hidden="true">
-            {{ icon("camera", size=28) }}
-          </div>
-          <div class="beaker-scan-overlay" aria-hidden="true">
-            <div class="beaker-scan-box">
-              <span class="beaker-scan-corner is-tl"></span>
-              <span class="beaker-scan-corner is-tr"></span>
-              <span class="beaker-scan-corner is-bl"></span>
-              <span class="beaker-scan-corner is-br"></span>
-            </div>
-          </div>
-          <div class="capture-barcode-overlay-actions">
-            <button type="button" class="capture-overlay-icon-btn is-active" x-show="cameraActive" x-cloak
-              @click.stop="toggleCamera()"
-              title="{{ t('common.close') }}"
-              aria-label="{{ t('common.close') }}">{{ icon("x", size=15) }}</button>
-          </div>
-        </div>
-        <p class="capture-domain-hint hide-on-mobile">{{ t("plugins.literature.capture.scan_hint") }}</p>
       </div>
       <p class="capture-domain-status" role="status" aria-live="polite" x-show="statusText" x-text="statusText"
         :class="statusError ? 'is-error' : ''" x-cloak></p>
