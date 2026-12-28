@@ -9,6 +9,7 @@ emit HMAC-signed UI confirmation buttons instead of performing unconfirmed write
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import copy
 import hashlib
@@ -2057,6 +2058,8 @@ class AssistantService:
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         }
 
+    _background_title_tasks: set[asyncio.Task[Any]] = set()
+
     @staticmethod
     def _default_thread_title(locale: str = "en") -> str:
         return "Neuer Chat" if str(locale).lower().startswith("de") else "New Chat"
@@ -2066,11 +2069,114 @@ class AssistantService:
         clean = " ".join(str(message or "").strip().split())
         if not clean:
             return fallback
-        words = clean.split(" ")
-        title = " ".join(words[:6])
-        if len(words) > 6:
+
+        lead_in_re = re.compile(
+            r"^(?:"
+            r"(?:hey|hi|hallo)\s+beaker[,:\s]+|"
+            r"ich\s+(?:möchte|moechte|würde|wuerde|will)\s+(?:gerne\s+|gern\s+|mal\s+|bitte\s+)*|"
+            r"(?:kannst|könntest|koenntest)\s+du\s+(?:mir\s+|mal\s+|bitte\s+)*|"
+            r"(?:zeig|zeige|such|suche|find|finde|erklär|erklaer|erkläre|erklaere)\s+(?:mir\s+|mal\s+|bitte\s+)*|"
+            r"hilf\s+mir\s+(?:bitte\s+|mal\s+)*(?:bei|mit)?\s*|"
+            r"(?:wie\s+(?:kann\s+ich|funktioniert|macht\s+man)|was\s+ist|wo\s+finde\s+ich)\s+|"
+            r"i\s+(?:would\s+like\s+to|want\s+to)\s+|"
+            r"(?:can|could)\s+you\s+(?:please\s+|help\s+me\s+(?:with\s+)?)?|"
+            r"(?:show|tell|find)\s+me\s+|"
+            r"(?:how\s+(?:do\s+i|to)|what\s+is|where\s+(?:is|can\s+i\s+find))\s+|"
+            r"(?:bitte|please)\s+"
+            r")+",
+            flags=re.IGNORECASE,
+        )
+        stripped = lead_in_re.sub("", clean).strip()
+        if stripped and stripped != clean:
+            stripped = re.sub(
+                r"^(?:der|die|das|den|dem|des|ein|eine|einen|einem|einer|the|a|an)\s+",
+                "",
+                stripped,
+                flags=re.IGNORECASE,
+            ).strip()
+
+        candidate = stripped if len(stripped.split()) >= 2 else clean
+        words = candidate.split(" ")
+        title = " ".join(words[:6]).rstrip(".,;:!?")
+        if not title:
+            title = " ".join(clean.split(" ")[:6]).rstrip(".,;:!?") or fallback
+        elif len(words) > 6:
             title = f"{title}…"
+        if title and title[0].islower():
+            title = title[0].upper() + title[1:]
         return title[:80]
+
+    @classmethod
+    def _clean_llm_thread_title(cls, raw_title: str) -> str:
+        text, _ = cls._extract_thinking_blocks(str(raw_title or ""))
+        first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        first_line = re.sub(r"^#+\s*", "", first_line)
+        first_line = " ".join(first_line.split()).strip(" \"'`«»„“”.,;:!?")
+        return first_line[:60]
+
+    @classmethod
+    async def _refine_thread_title_with_llm(
+        cls,
+        thread_id: int,
+        expected_current_title: str,
+        user_message: str,
+        assistant_reply: str,
+        locale: str = "en",
+    ) -> None:
+        """Refine a newly created thread's title in the background via a tiny no-tool LLM call."""
+        from app.database import get_session_factory
+
+        async def _noop_tool(_name: str, _args: dict[str, Any]) -> dict[str, Any]:
+            return {"ok": False}
+
+        is_de = str(locale).lower().startswith("de")
+        sys_prompt = (
+            "Erstelle einen prägnanten Chat-Titel in 2 bis 5 Wörtern (in der Sprache der Frage). "
+            "Gib NUR den Titel aus, ohne Anführungszeichen, Emojis oder Satzpunkt."
+            if is_de
+            else "Generate a concise 2 to 5 word chat title matching the user's language. "
+            "Output ONLY the title, with no quotes, emojis, or trailing punctuation."
+        )
+        user_snippet = " ".join(str(user_message or "").split())[:280]
+        reply_snippet = " ".join(str(assistant_reply or "").split())[:280]
+        turns = [{"role": "user", "content": f"User: {user_snippet}\nAssistant: {reply_snippet}"}]
+
+        try:
+            session_factory = get_session_factory()
+            async with session_factory() as session:
+                llm_cfg = await SettingsService.get_effective_llm_config(session)
+                if cls._llm_driver_override is not None:
+                    raw_title, _, _ = await cls._llm_driver_override(
+                        [{"role": "system", "content": sys_prompt}, *turns],
+                        [],
+                        _noop_tool,
+                        llm_cfg,
+                    )
+                elif llm_cfg.provider == "gemini":
+                    raw_title, _, _, _ = await cls._run_gemini_tool_loop(
+                        sys_prompt, turns, [], _noop_tool, llm_cfg
+                    )
+                elif llm_cfg.provider == "anthropic":
+                    raw_title, _, _, _ = await cls._run_anthropic_tool_loop(
+                        sys_prompt, turns, [], _noop_tool, llm_cfg
+                    )
+                else:
+                    raw_title, _, _, _ = await cls._run_openai_tool_loop(
+                        [{"role": "system", "content": sys_prompt}, *turns],
+                        [],
+                        _noop_tool,
+                        llm_cfg,
+                    )
+                refined = cls._clean_llm_thread_title(raw_title)
+                if not refined or len(refined) < 2:
+                    return
+                row = await session.get(AssistantThread, thread_id)
+                if row is not None and row.title == expected_current_title:
+                    row.title = refined
+                    session.add(row)
+                    await session.commit()
+        except Exception as exc:
+            logger.debug("Background thread title refinement skipped: %s", exc)
 
     @classmethod
     async def list_threads(
@@ -2607,10 +2713,12 @@ class AssistantService:
         thread = await cls._resolve_or_create_thread(
             session, current_user, thread_id=thread_id, locale=locale
         )
-        if thread.title in ("Neuer Chat", "New Chat", "Chat"):
+        was_default_title = thread.title in ("Neuer Chat", "New Chat", "Chat")
+        if was_default_title:
             thread.title = cls._generate_thread_title(
                 user_message, fallback=cls._default_thread_title(locale)
             )
+        assigned_title = thread.title
         thread.updated_at = utcnow()
         session.add(thread)
 
@@ -2652,7 +2760,29 @@ class AssistantService:
         )
         session.add(assistant_row)
         await session.commit()
-        return int(thread.id or 0)
+        saved_thread_id = int(thread.id or 0)
+        if (
+            was_default_title
+            and saved_thread_id > 0
+            and outcome.status == "ok"
+            and str(outcome.reply or "").strip()
+            and cls._llm_driver_override is None
+        ):
+            try:
+                task = asyncio.create_task(
+                    cls._refine_thread_title_with_llm(
+                        saved_thread_id,
+                        assigned_title,
+                        user_message,
+                        outcome.reply,
+                        locale=locale,
+                    )
+                )
+                cls._background_title_tasks.add(task)
+                task.add_done_callback(cls._background_title_tasks.discard)
+            except RuntimeError:
+                pass
+        return saved_thread_id
 
     @classmethod
     async def process_uploaded_file(
@@ -3435,6 +3565,21 @@ class AssistantService:
             "synthesis_attempted": synthesis_attempted,
         }
 
+    @staticmethod
+    def _extract_gemini_text(resp: Any) -> str:
+        """Extract non-thought text parts from a Gemini response without triggering `.text` non-text warnings."""
+        cands = getattr(resp, "candidates", None) or []
+        if cands:
+            content = getattr(cands[0], "content", None)
+            parts = getattr(content, "parts", None) or []
+            if parts:
+                return "".join(
+                    str(getattr(p, "text", "") or "")
+                    for p in parts
+                    if isinstance(getattr(p, "text", None), str) and not bool(getattr(p, "thought", False))
+                )
+        return str(getattr(resp, "text", "") or "")
+
     @classmethod
     async def _run_gemini_tool_loop(
         cls,
@@ -3498,7 +3643,7 @@ class AssistantService:
                 total_c += int(getattr(s_resp.usage_metadata, "candidates_token_count", 0) or 0)
             if getattr(s_resp, "candidates", None):
                 last_finish_reason = str(getattr(s_resp.candidates[0], "finish_reason", "") or last_finish_reason)
-            return str(getattr(s_resp, "text", "") or "")
+            return cls._extract_gemini_text(s_resp)
 
         for _round in range(MAX_TOOL_ROUNDS + 1):
             is_synthesis_round = _round >= MAX_TOOL_ROUNDS
@@ -3516,7 +3661,7 @@ class AssistantService:
             if getattr(resp, "candidates", None):
                 last_finish_reason = str(getattr(resp.candidates[0], "finish_reason", "") or "")
             fcalls = getattr(resp, "function_calls", None) or []
-            text_out = str(getattr(resp, "text", "") or "")
+            text_out = cls._extract_gemini_text(resp)
             if not fcalls:
                 if text_out.strip():
                     return text_out, total_p, total_c, {

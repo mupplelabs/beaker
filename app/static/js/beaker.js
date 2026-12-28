@@ -15783,8 +15783,16 @@ document.addEventListener("alpine:init", () => {
             proposed_actions: actions,
           });
           if (data.thread_id) {
-            sharedAssistantStore.activeThreadId = Number(data.thread_id);
+            const tid = Number(data.thread_id);
+            const activeThread = sharedAssistantStore.threads.find((t) => Number(t.id) === tid);
+            const wasNewThread = !activeThread || activeThread.title === "New Chat" || activeThread.title === "Neuer Chat";
+            sharedAssistantStore.activeThreadId = tid;
             refreshAssistantThreads();
+            if (wasNewThread && typeof setTimeout === "function") {
+              setTimeout(() => {
+                refreshAssistantThreads();
+              }, 2500);
+            }
           }
         }
       } catch (err) {

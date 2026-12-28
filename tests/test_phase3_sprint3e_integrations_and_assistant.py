@@ -1379,6 +1379,71 @@ async def test_assistant_history_persistence_disabled_and_local_user_isolation(
         AssistantService.set_test_overrides(llm_driver=None)
         await dispose_engine()
 
+
+@pytest.mark.asyncio
+async def test_assistant_save_turn_schedules_background_title_refinement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify `save_turn` on a new thread schedules title refinement without `asyncio` NameError."""
+    import asyncio
+    from app.database import dispose_engine, get_session_factory, init_db
+    from app.services.assistant_service import AssistantReply, AssistantService
+    from app.services.auth_service import CurrentUserContext
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path}/beaker_save_turn.db")
+    get_settings.cache_clear()
+    await dispose_engine()
+    await init_db()
+
+    user = CurrentUserContext(user_id=None, username="admin", role_name="admin", permissions={"*"})
+    outcome = AssistantReply(reply="Hier sind passende Widerstände.", status="ok")
+    try:
+        sf = get_session_factory()
+        async with sf() as session:
+            tid = await AssistantService.save_turn(
+                session,
+                user,
+                user_message="Welche 10k Widerstände sind im Lager?",
+                outcome=outcome,
+                thread_id=None,
+                locale="de",
+            )
+            assert tid > 0
+        await asyncio.sleep(0)
+        assert "name 'asyncio' is not defined" not in caplog.text
+    finally:
+        for t in list(AssistantService._background_title_tasks):
+            t.cancel()
+        await dispose_engine()
+
+
+def test_extract_gemini_text_skips_function_call_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """Verify `_extract_gemini_text` reads parts directly without triggering google-genai `.text` warnings."""
+    from google.genai import types
+    from app.services.assistant_service import AssistantService
+
+    resp = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(text="internal thought", thought=True),
+                        types.Part(
+                            function_call=types.FunctionCall(name="search_inventory", args={"q": "10k"})
+                        ),
+                        types.Part(text="Suche im Lager..."),
+                    ],
+                )
+            )
+        ]
+    )
+    with caplog.at_level("WARNING"):
+        extracted = AssistantService._extract_gemini_text(resp)
+
+    assert extracted == "Suche im Lager..."
+    assert "non-text parts" not in caplog.text
+
     # 2. AUTH_MODE=local: strict user isolation for GET & DELETE /api/assistant/history
     app_loc, factory_loc, _ = await _setup_test_app(
         tmp_path / "loc", monkeypatch, auth_mode="local"
@@ -1454,6 +1519,71 @@ async def test_assistant_history_persistence_disabled_and_local_user_isolation(
     finally:
         AssistantService.set_test_overrides(llm_driver=None)
         await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_assistant_save_turn_schedules_background_title_refinement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify `save_turn` on a new thread schedules title refinement without `asyncio` NameError."""
+    import asyncio
+    from app.database import dispose_engine, get_session_factory, init_db
+    from app.services.assistant_service import AssistantReply, AssistantService
+    from app.services.auth_service import CurrentUserContext
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path}/beaker_save_turn.db")
+    get_settings.cache_clear()
+    await dispose_engine()
+    await init_db()
+
+    user = CurrentUserContext(user_id=None, username="admin", role_name="admin", permissions={"*"})
+    outcome = AssistantReply(reply="Hier sind passende Widerstände.", status="ok")
+    try:
+        sf = get_session_factory()
+        async with sf() as session:
+            tid = await AssistantService.save_turn(
+                session,
+                user,
+                user_message="Welche 10k Widerstände sind im Lager?",
+                outcome=outcome,
+                thread_id=None,
+                locale="de",
+            )
+            assert tid > 0
+        await asyncio.sleep(0)
+        assert "name 'asyncio' is not defined" not in caplog.text
+    finally:
+        for t in list(AssistantService._background_title_tasks):
+            t.cancel()
+        await dispose_engine()
+
+
+def test_extract_gemini_text_skips_function_call_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """Verify `_extract_gemini_text` reads parts directly without triggering google-genai `.text` warnings."""
+    from google.genai import types
+    from app.services.assistant_service import AssistantService
+
+    resp = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(text="internal thought", thought=True),
+                        types.Part(
+                            function_call=types.FunctionCall(name="search_inventory", args={"q": "10k"})
+                        ),
+                        types.Part(text="Suche im Lager..."),
+                    ],
+                )
+            )
+        ]
+    )
+    with caplog.at_level("WARNING"):
+        extracted = AssistantService._extract_gemini_text(resp)
+
+    assert extracted == "Suche im Lager..."
+    assert "non-text parts" not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -1704,6 +1834,71 @@ async def test_assistant_url_allowlist_and_empty_tool_guardrail(
 
 
 @pytest.mark.asyncio
+async def test_assistant_save_turn_schedules_background_title_refinement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify `save_turn` on a new thread schedules title refinement without `asyncio` NameError."""
+    import asyncio
+    from app.database import dispose_engine, get_session_factory, init_db
+    from app.services.assistant_service import AssistantReply, AssistantService
+    from app.services.auth_service import CurrentUserContext
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path}/beaker_save_turn.db")
+    get_settings.cache_clear()
+    await dispose_engine()
+    await init_db()
+
+    user = CurrentUserContext(user_id=None, username="admin", role_name="admin", permissions={"*"})
+    outcome = AssistantReply(reply="Hier sind passende Widerstände.", status="ok")
+    try:
+        sf = get_session_factory()
+        async with sf() as session:
+            tid = await AssistantService.save_turn(
+                session,
+                user,
+                user_message="Welche 10k Widerstände sind im Lager?",
+                outcome=outcome,
+                thread_id=None,
+                locale="de",
+            )
+            assert tid > 0
+        await asyncio.sleep(0)
+        assert "name 'asyncio' is not defined" not in caplog.text
+    finally:
+        for t in list(AssistantService._background_title_tasks):
+            t.cancel()
+        await dispose_engine()
+
+
+def test_extract_gemini_text_skips_function_call_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """Verify `_extract_gemini_text` reads parts directly without triggering google-genai `.text` warnings."""
+    from google.genai import types
+    from app.services.assistant_service import AssistantService
+
+    resp = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(text="internal thought", thought=True),
+                        types.Part(
+                            function_call=types.FunctionCall(name="search_inventory", args={"q": "10k"})
+                        ),
+                        types.Part(text="Suche im Lager..."),
+                    ],
+                )
+            )
+        ]
+    )
+    with caplog.at_level("WARNING"):
+        extracted = AssistantService._extract_gemini_text(resp)
+
+    assert extracted == "Suche im Lager..."
+    assert "non-text parts" not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_assistant_threads_crud_isolation_and_max_cap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1795,6 +1990,71 @@ async def test_assistant_threads_crud_isolation_and_max_cap(
 
 
 @pytest.mark.asyncio
+async def test_assistant_save_turn_schedules_background_title_refinement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify `save_turn` on a new thread schedules title refinement without `asyncio` NameError."""
+    import asyncio
+    from app.database import dispose_engine, get_session_factory, init_db
+    from app.services.assistant_service import AssistantReply, AssistantService
+    from app.services.auth_service import CurrentUserContext
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path}/beaker_save_turn.db")
+    get_settings.cache_clear()
+    await dispose_engine()
+    await init_db()
+
+    user = CurrentUserContext(user_id=None, username="admin", role_name="admin", permissions={"*"})
+    outcome = AssistantReply(reply="Hier sind passende Widerstände.", status="ok")
+    try:
+        sf = get_session_factory()
+        async with sf() as session:
+            tid = await AssistantService.save_turn(
+                session,
+                user,
+                user_message="Welche 10k Widerstände sind im Lager?",
+                outcome=outcome,
+                thread_id=None,
+                locale="de",
+            )
+            assert tid > 0
+        await asyncio.sleep(0)
+        assert "name 'asyncio' is not defined" not in caplog.text
+    finally:
+        for t in list(AssistantService._background_title_tasks):
+            t.cancel()
+        await dispose_engine()
+
+
+def test_extract_gemini_text_skips_function_call_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """Verify `_extract_gemini_text` reads parts directly without triggering google-genai `.text` warnings."""
+    from google.genai import types
+    from app.services.assistant_service import AssistantService
+
+    resp = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(text="internal thought", thought=True),
+                        types.Part(
+                            function_call=types.FunctionCall(name="search_inventory", args={"q": "10k"})
+                        ),
+                        types.Part(text="Suche im Lager..."),
+                    ],
+                )
+            )
+        ]
+    )
+    with caplog.at_level("WARNING"):
+        extracted = AssistantService._extract_gemini_text(resp)
+
+    assert extracted == "Suche im Lager..."
+    assert "non-text parts" not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_assistant_tool_calls_json_steps_and_thinking_persistence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1843,3 +2103,200 @@ async def test_assistant_tool_calls_json_steps_and_thinking_persistence(
     finally:
         AssistantService.set_test_overrides(llm_driver=None)
         await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_assistant_save_turn_schedules_background_title_refinement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify `save_turn` on a new thread schedules title refinement without `asyncio` NameError."""
+    import asyncio
+    from app.database import dispose_engine, get_session_factory, init_db
+    from app.services.assistant_service import AssistantReply, AssistantService
+    from app.services.auth_service import CurrentUserContext
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path}/beaker_save_turn.db")
+    get_settings.cache_clear()
+    await dispose_engine()
+    await init_db()
+
+    user = CurrentUserContext(user_id=None, username="admin", role_name="admin", permissions={"*"})
+    outcome = AssistantReply(reply="Hier sind passende Widerstände.", status="ok")
+    try:
+        sf = get_session_factory()
+        async with sf() as session:
+            tid = await AssistantService.save_turn(
+                session,
+                user,
+                user_message="Welche 10k Widerstände sind im Lager?",
+                outcome=outcome,
+                thread_id=None,
+                locale="de",
+            )
+            assert tid > 0
+        await asyncio.sleep(0)
+        assert "name 'asyncio' is not defined" not in caplog.text
+    finally:
+        for t in list(AssistantService._background_title_tasks):
+            t.cancel()
+        await dispose_engine()
+
+
+def test_extract_gemini_text_skips_function_call_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """Verify `_extract_gemini_text` reads parts directly without triggering google-genai `.text` warnings."""
+    from google.genai import types
+    from app.services.assistant_service import AssistantService
+
+    resp = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(text="internal thought", thought=True),
+                        types.Part(
+                            function_call=types.FunctionCall(name="search_inventory", args={"q": "10k"})
+                        ),
+                        types.Part(text="Suche im Lager..."),
+                    ],
+                )
+            )
+        ]
+    )
+    with caplog.at_level("WARNING"):
+        extracted = AssistantService._extract_gemini_text(resp)
+
+    assert extracted == "Suche im Lager..."
+    assert "non-text parts" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_assistant_smart_thread_title_heuristic_and_llm_refinement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify lead-in stripping heuristic and background LLM title refinement."""
+    from app.database import get_session_factory
+    from app.models import AssistantThread
+
+    # 1. Heuristic lead-in stripping
+    assert (
+        AssistantService._generate_thread_title(
+            "Ich möchte gerne die Smarten Werkstattboxen aus dem make magazin nachbauen."
+        )
+        == "Smarten Werkstattboxen aus dem make magazin…"
+    )
+    assert (
+        AssistantService._generate_thread_title(
+            "Can you please find the NE555 datasheet?"
+        )
+        == "NE555 datasheet"
+    )
+    assert AssistantService._clean_llm_thread_title('<think>hmm</think>\n"Smarte Werkstattboxen".') == "Smarte Werkstattboxen"
+
+    # 2. Background LLM refinement (only updates if not manually renamed)
+    app, *_ = await _setup_test_app(tmp_path, monkeypatch, auth_mode="disabled")
+
+    async def _fake_driver(messages, tools, tool_runner, cfg):
+        if not tools and messages and messages[0].get("role") == "system":
+            return '"Smarte Werkstattboxen (Make)"', 10, 5
+        return "Hier sind die Infos zu den Werkstattboxen.", 20, 15
+
+    AssistantService.set_test_overrides(llm_driver=_fake_driver)
+    try:
+        sf = get_session_factory()
+        async with sf() as session:
+            t1 = AssistantThread(user_id=None, title="Smarten Werkstattboxen aus dem make magazin…")
+            t2 = AssistantThread(user_id=None, title="Mein eigener Titel")
+            session.add_all([t1, t2])
+            await session.commit()
+            t1_id = int(t1.id or 0)
+            t2_id = int(t2.id or 0)
+
+        await AssistantService._refine_thread_title_with_llm(
+            t1_id,
+            "Smarten Werkstattboxen aus dem make magazin…",
+            "Ich möchte gerne die Smarten Werkstattboxen nachbauen.",
+            "Hier sind die Infos.",
+            locale="de",
+        )
+        await AssistantService._refine_thread_title_with_llm(
+            t2_id,
+            "Alter Titel",
+            "Test",
+            "Antwort",
+            locale="de",
+        )
+
+        async with sf() as session:
+            r1 = await session.get(AssistantThread, t1_id)
+            r2 = await session.get(AssistantThread, t2_id)
+            assert r1 is not None and r1.title == "Smarte Werkstattboxen (Make)"
+            assert r2 is not None and r2.title == "Mein eigener Titel"
+    finally:
+        AssistantService.set_test_overrides(llm_driver=None)
+        await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_assistant_save_turn_schedules_background_title_refinement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Verify `save_turn` on a new thread schedules title refinement without `asyncio` NameError."""
+    import asyncio
+    from app.database import dispose_engine, get_session_factory, init_db
+    from app.services.assistant_service import AssistantReply, AssistantService
+    from app.services.auth_service import CurrentUserContext
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path}/beaker_save_turn.db")
+    get_settings.cache_clear()
+    await dispose_engine()
+    await init_db()
+
+    user = CurrentUserContext(user_id=None, username="admin", role_name="admin", permissions={"*"})
+    outcome = AssistantReply(reply="Hier sind passende Widerstände.", status="ok")
+    try:
+        sf = get_session_factory()
+        async with sf() as session:
+            tid = await AssistantService.save_turn(
+                session,
+                user,
+                user_message="Welche 10k Widerstände sind im Lager?",
+                outcome=outcome,
+                thread_id=None,
+                locale="de",
+            )
+            assert tid > 0
+        await asyncio.sleep(0)
+        assert "name 'asyncio' is not defined" not in caplog.text
+    finally:
+        for t in list(AssistantService._background_title_tasks):
+            t.cancel()
+        await dispose_engine()
+
+
+def test_extract_gemini_text_skips_function_call_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """Verify `_extract_gemini_text` reads parts directly without triggering google-genai `.text` warnings."""
+    from google.genai import types
+    from app.services.assistant_service import AssistantService
+
+    resp = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(text="internal thought", thought=True),
+                        types.Part(
+                            function_call=types.FunctionCall(name="search_inventory", args={"q": "10k"})
+                        ),
+                        types.Part(text="Suche im Lager..."),
+                    ],
+                )
+            )
+        ]
+    )
+    with caplog.at_level("WARNING"):
+        extracted = AssistantService._extract_gemini_text(resp)
+
+    assert extracted == "Suche im Lager..."
+    assert "non-text parts" not in caplog.text
