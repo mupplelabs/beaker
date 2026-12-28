@@ -746,7 +746,7 @@ async def test_issue36_assistant_tools_rbac_confirmations_web_optin_and_ui(
             assert 'id="ask-beaker-drawer"' in dash_resp.text
             assert 'id="wb-tab-ask_beaker"' in dash_resp.text
             assert 'id="wb-panel-ask_beaker"' in dash_resp.text
-            assert 'data-testid="assistant-offline-badge"' in dash_resp.text
+            assert 'data-testid="assistant-web-toggle"' in dash_resp.text
 
             # 2. Verify all 6 Read Tools + web_search disabled by default + AiUsageLog telemetry
             chat_read = await client.post(
@@ -1201,6 +1201,7 @@ async def test_ask_beaker_gfm_markdown_rendering_xss_and_table_styles(
   const mdSample = [
     "### Inventory ESP32_S3_DEVKIT",
     "Line one with **bold**, *italic*, `3.3V`, [Item](/items/42), and [Docs](https://example.com/esp32.pdf).",
+    "Bare links: https://make-magazin.de/xab7, (see http://www.youtube.com/watch?v=oHkHUDTqtKE), and `https://literal.example/code`.",
     "Line two after break.",
     "",
     "| Board | Quantity | Pin |",
@@ -1228,6 +1229,9 @@ async def test_ask_beaker_gfm_markdown_rendering_xss_and_table_styles(
     '<code class="mono">3.3V</code>',
     '<a href="/items/42">Item</a>',
     '<a href="https://example.com/esp32.pdf" target="_blank" rel="noopener noreferrer">Docs</a>',
+    '<a href="https://make-magazin.de/xab7" target="_blank" rel="noopener noreferrer">https://make-magazin.de/xab7</a>,',
+    '(see <a href="http://www.youtube.com/watch?v=oHkHUDTqtKE" target="_blank" rel="noopener noreferrer">http://www.youtube.com/watch?v=oHkHUDTqtKE</a>)',
+    '<code class="mono">https://literal.example/code</code>',
     "<br>Line two after break.</p>",
     '<div class="assistant-table-wrap"><table><thead><tr><th style="text-align: left;">Board</th><th style="text-align: right;">Quantity</th><th style="text-align: center;">Pin</th></tr></thead>',
     '<td style="text-align: center;"><code class="mono">SDA | 21</code></td>',

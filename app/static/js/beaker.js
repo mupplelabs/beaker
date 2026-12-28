@@ -2000,6 +2000,7 @@ document.addEventListener("alpine:init", () => {
 
     closeAssistantDrawer() {
       this.assistantDrawerOpen = false;
+      sharedAssistantStore.historyDrawerOpen = false;
     },
 
     async openItemDrawer(itemId) {
@@ -14752,6 +14753,37 @@ document.addEventListener("alpine:init", () => {
       }
     );
 
+    // 3b. Stash bare http(s):// URLs (after code spans & markdown links are stashed)
+    work = work.replace(/\bhttps?:\/\/[^\s<>"'`\]\u0000]+/gi, (rawMatch) => {
+      let url = rawMatch;
+      let suffix = "";
+      const punctMatch = url.match(/([.,;:!?]+)$/);
+      if (punctMatch) {
+        suffix = punctMatch[1] + suffix;
+        url = url.slice(0, -punctMatch[1].length);
+      }
+      while (url.endsWith(")")) {
+        const opens = (url.match(/\(/g) || []).length;
+        const closes = (url.match(/\)/g) || []).length;
+        if (closes > opens) {
+          suffix = ")" + suffix;
+          url = url.slice(0, -1);
+        } else {
+          break;
+        }
+      }
+      const punctAfterParen = url.match(/([.,;:!?]+)$/);
+      if (punctAfterParen) {
+        suffix = punctAfterParen[1] + suffix;
+        url = url.slice(0, -punctAfterParen[1].length);
+      }
+      if (!url || !isSafeAssistantHref(url)) {
+        return rawMatch;
+      }
+      const safeHref = escapeAssistantHtml(url);
+      return stash(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${safeHref}</a>`) + suffix;
+    });
+
     // 4. Escape all remaining HTML before applying inline emphasis tags
     work = formatAssistantEmphasis(escapeAssistantHtml(work));
 
@@ -15085,6 +15117,10 @@ document.addEventListener("alpine:init", () => {
     loadedForUser: null,
     threads: [],
     activeThreadId: null,
+    historyDrawerOpen: false,
+    webSearchAvailable: false,
+    webSearchEnabled: false,
+    _webSearchInitialized: false,
     loadingStatusIndex: 0,
   };
   let assistantLoadingTimer = null;
@@ -15260,6 +15296,14 @@ document.addEventListener("alpine:init", () => {
     _copyTimer: null,
 
     init() {
+      if (this.$el && this.$el.dataset && this.$el.dataset.webAvailable !== undefined) {
+        const avail = this.$el.dataset.webAvailable === "true";
+        sharedAssistantStore.webSearchAvailable = avail;
+        if (!sharedAssistantStore._webSearchInitialized) {
+          sharedAssistantStore.webSearchEnabled = avail;
+          sharedAssistantStore._webSearchInitialized = true;
+        }
+      }
       this.loadHistory().then(() => {
         if (sharedAssistantStore.messages.length > 0) {
           this.scrollToBottom();
@@ -15307,6 +15351,22 @@ document.addEventListener("alpine:init", () => {
     },
     get activeThreadId() {
       return sharedAssistantStore.activeThreadId;
+    },
+    get historyDrawerOpen() {
+      return sharedAssistantStore.historyDrawerOpen;
+    },
+    set historyDrawerOpen(val) {
+      sharedAssistantStore.historyDrawerOpen = Boolean(val);
+    },
+    get webSearchAvailable() {
+      return sharedAssistantStore.webSearchAvailable;
+    },
+    get webSearchEnabled() {
+      return sharedAssistantStore.webSearchEnabled;
+    },
+    toggleWebSearch() {
+      if (!sharedAssistantStore.webSearchAvailable || this.sending) return;
+      sharedAssistantStore.webSearchEnabled = !sharedAssistantStore.webSearchEnabled;
     },
     get loadingStatusText() {
       const idx = sharedAssistantStore.loadingStatusIndex % 3;
@@ -15378,6 +15438,31 @@ document.addEventListener("alpine:init", () => {
           sharedAssistantStore.clearConfirmOpen = false;
           this.draft = "";
         }
+      } catch (_err) {
+        // Ignore
+      }
+    },
+
+    async deleteThread(threadId) {
+      if (this.sending) return;
+      const tid = Number(threadId);
+      if (!tid) return;
+      try {
+        const resp = await fetch(`/api/assistant/threads/${encodeURIComponent(String(tid))}`, {
+          method: "DELETE",
+          headers: { Accept: "application/json" },
+        });
+        if (!resp || !resp.ok) return;
+        const wasActive = Number(sharedAssistantStore.activeThreadId) === tid;
+        await refreshAssistantThreads();
+        if (wasActive) {
+          if (sharedAssistantStore.threads.length > 0 && sharedAssistantStore.activeThreadId) {
+            await ensureAssistantHistoryLoaded({ force: true, threadId: sharedAssistantStore.activeThreadId });
+          } else {
+            sharedAssistantStore.messages.splice(0, sharedAssistantStore.messages.length);
+          }
+        }
+        sharedAssistantStore.clearConfirmOpen = false;
       } catch (_err) {
         // Ignore
       }
@@ -15641,6 +15726,9 @@ document.addEventListener("alpine:init", () => {
             context: this.detectUiContext(),
             attachments: readyAttachments,
             thread_id: sharedAssistantStore.activeThreadId || null,
+            web_search: sharedAssistantStore.webSearchAvailable
+              ? Boolean(sharedAssistantStore.webSearchEnabled)
+              : false,
           }),
         };
         if (controller) {

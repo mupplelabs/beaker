@@ -42,6 +42,7 @@ class AssistantChatRequest(BaseModel):
     attachments: list[dict[str, Any]] = Field(default_factory=list)
     locale: str | None = None
     thread_id: int | None = None
+    web_search: bool | None = None
 
 
 class AssistantThreadCreateRequest(BaseModel):
@@ -162,6 +163,7 @@ async def assistant_chat_api(
             attachments=body.attachments,
             locale=locale,
             thread_id=body.thread_id,
+            web_search=body.web_search,
         )
     except AssistantActionError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

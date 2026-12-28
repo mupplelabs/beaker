@@ -2743,6 +2743,7 @@ class AssistantService:
         locale: str = "en",
         persist_history: bool = True,
         thread_id: int | None = None,
+        web_search: bool | None = None,
     ) -> AssistantReply:
         clean_atts = [a for a in (attachments or []) if isinstance(a, dict)][:5]
         clean_msg = (message or "").strip()
@@ -2773,14 +2774,15 @@ class AssistantService:
 
         llm_cfg = await SettingsService.get_effective_llm_config(session)
         assistant_cfg = await SettingsService.get_effective_assistant_config(session)
-        tools = cls.build_tool_declarations(include_web_search=assistant_cfg.can_web_search)
+        effective_web_search = bool(assistant_cfg.can_web_search) and (web_search is not False)
+        tools = cls.build_tool_declarations(include_web_search=effective_web_search)
         mcp_tools = await McpClientService.list_active_tools(session, current_user)
         if mcp_tools:
             tools.extend(mcp_tools)
         sys_prompt = cls._build_system_prompt(
             locale=locale,
             context=context,
-            web_search_on=assistant_cfg.can_web_search,
+            web_search_on=effective_web_search,
         )
 
         effective_history = history
