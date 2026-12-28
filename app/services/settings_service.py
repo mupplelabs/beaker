@@ -172,6 +172,10 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "bambu.last_ams_state",
         "bambu.last_ams_states",
         "bambu.processed_jobs",
+        "bambu.sliced_job_cache",
+        "bambu.ftps_gcode_tracking_enabled",
+        "bambu.ftps_port",
+        "bambu.deduct_on_failed",
         "bambu.profile_cache_url",
         "bambu.profile_cache_count",
         "bambu.profile_cache_last_synced_at",
@@ -386,6 +390,9 @@ class EffectiveBambuConfig:
     poll_interval_seconds: int = BAMBU_DEFAULT_POLL_INTERVAL_SECONDS
     printers_count: int = 0
     active_printers_count: int = 0
+    ftps_gcode_tracking_enabled: bool = True
+    ftps_port: int = 990
+    deduct_on_failed: bool = True
 
     @property
     def is_configured(self) -> bool:
@@ -1843,6 +1850,32 @@ class SettingsService:
         unknown_spool_mode = (
             "auto_create" if str(raw_mode or "").strip().lower() == "auto_create" else "review_queue"
         )
+        ftps_enabled = cls._coerce_bool(
+            rows["bambu.ftps_gcode_tracking_enabled"].value_json
+            if "bambu.ftps_gcode_tracking_enabled" in rows
+            else True,
+            True,
+        )
+        try:
+            ftps_port = max(
+                1,
+                min(
+                    65535,
+                    int(
+                        rows["bambu.ftps_port"].value_json
+                        if "bambu.ftps_port" in rows
+                        else 990
+                    ),
+                ),
+            )
+        except (TypeError, ValueError):
+            ftps_port = 990
+        deduct_on_failed = cls._coerce_bool(
+            rows["bambu.deduct_on_failed"].value_json
+            if "bambu.deduct_on_failed" in rows
+            else True,
+            True,
+        )
 
         enabled_printers = [p for p in printers if p.enabled]
         active_printers = [
@@ -1871,6 +1904,9 @@ class SettingsService:
                 poll_interval_seconds=poll_interval,
                 printers_count=len(printers),
                 active_printers_count=len(active_printers),
+                ftps_gcode_tracking_enabled=ftps_enabled,
+                ftps_port=ftps_port,
+                deduct_on_failed=deduct_on_failed,
             )
 
         raw_en = (
@@ -1909,6 +1945,9 @@ class SettingsService:
             poll_interval_seconds=poll_interval,
             printers_count=0,
             active_printers_count=0,
+            ftps_gcode_tracking_enabled=ftps_enabled,
+            ftps_port=ftps_port,
+            deduct_on_failed=deduct_on_failed,
         )
 
     @classmethod
@@ -1926,6 +1965,9 @@ class SettingsService:
         unknown_spool_mode: str | None = None,
         printer_name: str | None = None,
         poll_interval_seconds: int | None = None,
+        ftps_gcode_tracking_enabled: bool | None = None,
+        ftps_port: int | None = None,
+        deduct_on_failed: bool | None = None,
         user_id: int | None = None,
     ) -> EffectiveBambuConfig:
         existing = await cls.get_effective_bambu_config(session)
@@ -1955,6 +1997,15 @@ class SettingsService:
             updates["bambu.poll_interval_seconds"] = cls.validate_bambu_poll_interval(
                 poll_interval_seconds
             )
+        if ftps_gcode_tracking_enabled is not None:
+            updates["bambu.ftps_gcode_tracking_enabled"] = bool(ftps_gcode_tracking_enabled)
+        if ftps_port is not None:
+            try:
+                updates["bambu.ftps_port"] = max(1, min(65535, int(ftps_port)))
+            except (TypeError, ValueError):
+                updates["bambu.ftps_port"] = 990
+        if deduct_on_failed is not None:
+            updates["bambu.deduct_on_failed"] = bool(deduct_on_failed)
         resolved_code = existing.access_code if existing.has_access_code else ""
         if clear_access_code:
             resolved_code = ""
@@ -2672,6 +2723,9 @@ class SettingsService:
                 "bambu.has_access_code": bambu.has_access_code,
                 "bambu.tls": bambu.tls,
                 "bambu.unknown_spool_mode": bambu.unknown_spool_mode,
+                "bambu.ftps_gcode_tracking_enabled": bambu.ftps_gcode_tracking_enabled,
+                "bambu.ftps_port": bambu.ftps_port,
+                "bambu.deduct_on_failed": bambu.deduct_on_failed,
                 "ha.enabled": ha.enabled,
                 "ha.mqtt_host": ha.mqtt_host,
                 "ha.mqtt_port": ha.mqtt_port,

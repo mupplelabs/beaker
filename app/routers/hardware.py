@@ -215,6 +215,8 @@ async def save_bambu_polling_settings(
     request: Request,
     poll_interval_seconds: str = Form(default="60"),
     unknown_spool_mode: str = Form(default="review_queue"),
+    ftps_gcode_tracking_enabled: bool = Form(default=False),
+    deduct_on_failed: bool = Form(default=False),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
 ) -> Response:
@@ -223,6 +225,14 @@ async def save_bambu_polling_settings(
             session,
             poll_interval_seconds=poll_interval_seconds,
             unknown_spool_mode=unknown_spool_mode,
+            user_id=current_user.id,
+        )
+        await SettingsService.update_many(
+            session,
+            {
+                "bambu.ftps_gcode_tracking_enabled": bool(ftps_gcode_tracking_enabled),
+                "bambu.deduct_on_failed": bool(deduct_on_failed),
+            },
             user_id=current_user.id,
         )
     except ValueError as exc:
