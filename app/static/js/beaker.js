@@ -2797,6 +2797,7 @@ document.addEventListener("alpine:init", () => {
     found: false,
     manualOpen: false,
     cameraActive: false,
+    bypassCache: false,
     _cam: null,
     _coverObjectUrl: null,
     coverPasteStatus: "",
@@ -2891,7 +2892,8 @@ document.addEventListener("alpine:init", () => {
       }
       if (this.$refs.coverFileInput) this.$refs.coverFileInput.value = "";
       try {
-        const qs = opts && opts.refresh ? "?refresh=true" : "";
+        const shouldRefresh = Boolean((opts && opts.refresh) || this.bypassCache);
+        const qs = shouldRefresh ? "?refresh=true" : "";
         const resp = await fetch(`/api/v1/literature/isbn/${encodeURIComponent(raw)}${qs}`, { cache: "no-store" });
         if (resp.status === 422) {
           this.statusError = true;

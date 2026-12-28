@@ -14,6 +14,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="{{ theme_ctx.initial_base_theme }}">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="{{ t('app.title') }}">
@@ -342,7 +343,7 @@
       <a
         href="/help"
         id="topbar-help-btn"
-        class="btn btn-icon-compact topbar-icon-btn"
+        class="btn btn-icon-compact topbar-icon-btn hide-on-mobile"
         aria-label="{{ t('wiki.open_user_guide') }}"
         title="{{ t('wiki.open_user_guide') }}"
       >
@@ -433,6 +434,18 @@
               </a>
             </div>
           {% endif %}
+
+          <div class="user-dropdown-section show-on-mobile-only" style="width: 100%;">
+            <a
+              href="/help"
+              id="dropdown-help-link"
+              class="btn user-dropdown-profile-link"
+              style="width: 100%; justify-content: flex-start;"
+            >
+              {{ icon("help-circle", size=15) }}
+              <span>{{ t("wiki.open_user_guide") }}</span>
+            </a>
+          </div>
 
           <div class="user-dropdown-section">
             <div class="user-dropdown-label">{{ t("nav.theme_label") }}</div>

@@ -261,7 +261,21 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
             <span class="capture-lookup-label-compact">{{ icon("search", size=15) }}<span>Go</span></span>
           </button>
         </div>
-        <div id="literature-barcode-reader" class="capture-barcode-reader beaker-scan-viewport" :class="{ 'is-scanning': cameraActive }">
+        <label class="capture-cache-toggle">
+          <input type="checkbox" x-model="bypassCache" data-testid="literature-isbn-bypass-cache">
+          <span>{{ t("plugins.literature.capture.bypass_cache_toggle") }}</span>
+        </label>
+        <div
+          id="literature-barcode-reader"
+          class="capture-barcode-reader beaker-scan-viewport"
+          :class="{ 'is-scanning': cameraActive }"
+          :role="!cameraActive ? 'button' : null"
+          :tabindex="!cameraActive ? '0' : null"
+          :aria-label="!cameraActive ? '{{ t('plugins.filament.capture.camera_btn') }}' : null"
+          @click="if (!cameraActive) toggleCamera()"
+          @keydown.enter.prevent="if (!cameraActive) toggleCamera()"
+          @keydown.space.prevent="if (!cameraActive) toggleCamera()"
+        >
           <video class="beaker-scan-video" playsinline muted autoplay></video>
           <div class="beaker-scan-idle" x-show="!cameraActive" aria-hidden="true">
             {{ icon("camera", size=28) }}
@@ -275,13 +289,10 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
             </div>
           </div>
           <div class="capture-barcode-overlay-actions">
-            <button type="button" class="capture-overlay-icon-btn" data-testid="literature-isbn-refresh-btn"
-              @click="lookupIsbn(null, { refresh: true })" :disabled="loading || !isbnInput.trim()"
-              title="{{ t('plugins.literature.capture.refresh_btn') }}"
-              aria-label="{{ t('plugins.literature.capture.refresh_btn') }}">{{ icon("refresh-cw", size=15) }}</button>
-            <button type="button" class="capture-overlay-icon-btn" :class="{ 'is-active': cameraActive }" @click="toggleCamera()"
-              :aria-pressed="cameraActive.toString()" title="{{ t('plugins.filament.capture.camera_btn') }}"
-              aria-label="{{ t('plugins.filament.capture.camera_btn') }}">{{ icon("camera", size=15) }}</button>
+            <button type="button" class="capture-overlay-icon-btn is-active" x-show="cameraActive" x-cloak
+              @click.stop="toggleCamera()"
+              title="{{ t('common.close') }}"
+              aria-label="{{ t('common.close') }}">{{ icon("x", size=15) }}</button>
           </div>
         </div>
         <p class="capture-domain-hint hide-on-mobile">{{ t("plugins.literature.capture.scan_hint") }}</p>

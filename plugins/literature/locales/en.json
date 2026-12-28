@@ -60,6 +60,7 @@
         "scan_title": "Scan or enter ISBN",
         "lookup_btn": "Look up",
         "refresh_btn": "Reload from APIs (bypass cache)",
+        "bypass_cache_toggle": "Bypass local cache",
         "cover_upload_btn": "Replace cover",
         "cover_paste_btn": "Paste image",
         "cover_paste_hint": "Press Ctrl/Cmd+V to paste an image.",

@@ -60,6 +60,7 @@
         "scan_title": "ISBN scannen oder eingeben",
         "lookup_btn": "Suchen",
         "refresh_btn": "Neu von APIs laden (Cache umgehen)",
+        "bypass_cache_toggle": "Lokalen Cache umgehen",
         "cover_upload_btn": "Cover ersetzen",
         "cover_paste_btn": "Bild einfügen",
         "cover_paste_hint": "Bild mit Strg/Cmd+V einfügen.",

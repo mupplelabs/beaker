@@ -6600,7 +6600,7 @@ details.inspector-accordion:not([open])::details-content {
   }
 }
 
-@media (max-width: 340px) {
+@media (max-width: 375px) {
   .brand-wordmark {
     display: none;
   }
@@ -6609,6 +6609,9 @@ details.inspector-accordion:not([open])::details-content {
 /* Smartphone Viewports (< 768px): Bottom Bar, Search Overlay, Bottom-Sheets & 2-Row Cards */
 @media (max-width: 767px) {
   html {
+    height: auto;
+    min-height: 100%;
+    overflow-x: clip;
     scroll-padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
   }
 
@@ -6616,8 +6619,8 @@ details.inspector-accordion:not([open])::details-content {
     height: auto;
     min-height: 100dvh;
     max-height: none;
-    overflow-x: hidden;
-    overflow-y: auto;
+    overflow-x: clip;
+    overflow-y: visible;
   }
 
   .app-shell-body {
@@ -6664,9 +6667,15 @@ details.inspector-accordion:not([open])::details-content {
     padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px));
   }
 
+  .topbar-left {
+    min-width: 0;
+    overflow: hidden;
+  }
+
   .topbar-right {
-    gap: 8px;
+    gap: 4px;
     flex-wrap: nowrap;
+    flex-shrink: 0;
   }
 
   .topbar-action-btn .topbar-btn-label {
@@ -7274,6 +7283,31 @@ details.inspector-accordion:not([open])::details-content {
 
   #workbench-tools-drawer .wb-active-tool-meta p {
     display: none;
+  }
+
+  /* Compact Mobile Ask Beaker Bottom-Sheet */
+  .ask-beaker-drawer-subtitle {
+    display: none !important;
+  }
+
+  #ask-beaker-drawer .slide-drawer-header {
+    padding: 16px 14px 10px;
+  }
+
+  #ask-beaker-drawer .assistant-toolbar {
+    padding: 6px 12px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+
+  /* Hide Bottom-Nav on Login/Kiosk-PIN & while virtual keyboard is open */
+  body:has([data-testid="local-login-view"]) .mobile-bottom-nav,
+  body:has(input:focus, textarea:focus, select:focus) .mobile-bottom-nav {
+    display: none !important;
+  }
+
+  body:has([data-testid="local-login-view"]) .app-main {
+    padding-bottom: max(20px, env(safe-area-inset-bottom, 0px));
   }
 
   /* Stacked Capture Inspector (~42vh Top Image Panel + Bottom Inspector + Sticky Bottom-0 Footer) */
@@ -10950,6 +10984,31 @@ body.kiosk-mode .theme-file-chip-delete {
   font-size: 1.45rem;
   letter-spacing: 0.35em;
   min-block-size: 52px;
+}
+
+.auth-rfid-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-block-size: 36px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.auth-rfid-chevron {
+  display: inline-flex;
+  color: var(--text-secondary);
+  transition: transform 0.15s ease;
+}
+
+.auth-rfid-chevron.is-open {
+  transform: rotate(180deg);
 }
 
 .kiosk-pin-grid {
@@ -18761,6 +18820,24 @@ body.cabinet-fs-modal-open {
 .capture-overlay-icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .capture-overlay-icon-btn.is-active { background: rgba(0, 229, 255, 0.28); border-color: var(--cyan); color: #fff; }
 .beaker-scan-viewport { position: relative; width: 100%; background: #111318; overflow: hidden; }
+#literature-barcode-reader:not(.is-scanning) { cursor: pointer; }
+.capture-cache-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 8px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.capture-cache-toggle input[type="checkbox"] {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
 .beaker-qr-modal-viewport { width: 100%; max-width: 420px; margin: 0 auto 10px; border-radius: var(--radius-md); aspect-ratio: 1 / 1; max-height: 360px; min-height: 150px; }
 .beaker-qr-modal-viewport[data-scan-mode="barcode"] { aspect-ratio: 16 / 7; max-height: 220px; min-height: 120px; }
 .beaker-scan-live-badge {
