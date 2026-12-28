@@ -1644,3 +1644,198 @@ async def test_ask_beaker_drawer_history_load_close_keep_user_switch_and_clear_c
             check=False,
         )
         assert proc.returncode == 0, f"Node drawer history test failed: {proc.stderr}"
+
+
+@pytest.mark.asyncio
+async def test_assistant_url_allowlist_and_empty_tool_guardrail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify per-turn URL allowlist preserves tool URLs, neutralizes fabricated URLs,
+    and annotates empty tool results with `No matches found`.
+    """
+    app, *_ = await _setup_test_app(tmp_path, monkeypatch, auth_mode="disabled")
+    observed_tool_results: list[dict[str, Any]] = []
+
+    async def _fake_driver(messages, tools, tool_runner, cfg):
+        empty_inv = await tool_runner("search_inventory", {"query": "nonexistent_xyz_part"})
+        observed_tool_results.append(empty_inv)
+        # Simulate a tool result containing a verified external URL
+        with monkeypatch.context() as mp:
+            async def _mock_exec(cls, session, current_user, tool_name, tool_args, **kwargs):
+                return {
+                    "ok": True,
+                    "count": 1,
+                    "results": [
+                        {"title": "NE555 Datasheet", "url": "https://verified.example.org/ne555.pdf"}
+                    ],
+                }
+            mp.setattr(AssistantService, "execute_tool", classmethod(_mock_exec))
+            await tool_runner("search_knowledge", {"query": "NE555"})
+
+        reply = (
+            "Hier ist das [Datenblatt](https://verified.example.org/ne555.pdf), "
+            "ein interner Link /items/42 und ein erfundener Link "
+            "[Fake](https://hallucinated.bad.example/foo) sowie https://invented.invalid/bar."
+        )
+        return reply, 20, 30
+
+    AssistantService.set_test_overrides(llm_driver=_fake_driver)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/assistant/chat",
+                json={"message": "Suche NE555", "locale": "de"},
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert observed_tool_results[0].get("message") == "No matches found"
+            assert "https://verified.example.org/ne555.pdf" in data["reply"]
+            assert "/items/42" in data["reply"]
+            assert "https://hallucinated.bad.example/foo" not in data["reply"]
+            assert "https://invented.invalid/bar" not in data["reply"]
+            assert "(Link nicht verifiziert)" in data["reply"]
+    finally:
+        AssistantService.set_test_overrides(llm_driver=None)
+        await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_assistant_threads_crud_isolation_and_max_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify multi-thread CRUD, strict user_id isolation, auto-title, and max_threads_per_user=10 cap."""
+    app, factory_loc, _ = await _setup_test_app(tmp_path, monkeypatch, auth_mode="local")
+
+    async def _fake_driver(messages, tools, tool_runner, cfg):
+        return "Alles klar.", 10, 10
+
+    AssistantService.set_test_overrides(llm_driver=_fake_driver)
+
+    try:
+        async with factory_loc() as session:
+            roles = await AuthService.ensure_default_roles(session)
+            await AuthService.create_user(
+                session,
+                username="alice_t",
+                display_name="Alice T",
+                role_id=int(roles["member"].id),
+                password="Pass1234!",
+            )
+            await AuthService.create_user(
+                session,
+                username="bob_t",
+                display_name="Bob T",
+                role_id=int(roles["member"].id),
+                password="Pass1234!",
+            )
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c1, AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as c2:
+            r1 = await c1.post("/auth/login", data={"username": "alice_t", "password": "Pass1234!"})
+            assert r1.status_code in (200, 303)
+            r2 = await c2.post("/auth/login", data={"username": "bob_t", "password": "Pass1234!"})
+            assert r2.status_code in (200, 303)
+
+            # Create 12 threads for alice -> auto-cap keeps 10 newest
+            created_ids: list[int] = []
+            for idx in range(1, 13):
+                cr = await c1.post("/api/assistant/threads", json={"title": f"Thread {idx}"})
+                assert cr.status_code == 200
+                created_ids.append(cr.json()["thread"]["id"])
+
+            list_resp = await c1.get("/api/assistant/threads")
+            assert list_resp.status_code == 200
+            threads = list_resp.json()["threads"]
+            assert len(threads) == 10
+            remaining_ids = {t["id"] for t in threads}
+            assert created_ids[0] not in remaining_ids
+            assert created_ids[1] not in remaining_ids
+            assert created_ids[-1] in remaining_ids
+
+            # Bob cannot see or delete Alice's thread
+            bob_threads = await c2.get("/api/assistant/threads")
+            assert bob_threads.status_code == 200
+            assert bob_threads.json()["threads"] == []
+
+            bob_del = await c2.delete(f"/api/assistant/threads/{created_ids[-1]}")
+            assert bob_del.status_code == 404
+
+            # Auto-title on first message in a fresh default thread
+            new_th = await c1.post("/api/assistant/threads", json={})
+            assert new_th.status_code == 200
+            tid = new_th.json()["thread"]["id"]
+
+            chat_resp = await c1.post(
+                "/api/assistant/chat",
+                json={"message": "Prüfe bitte meinen ESP32 Bestand in Kiste A", "thread_id": tid, "locale": "de"},
+            )
+            assert chat_resp.status_code == 200
+            assert chat_resp.json()["thread_id"] == tid
+
+            hist_resp = await c1.get(f"/api/assistant/history?thread_id={tid}")
+            assert hist_resp.status_code == 200
+            assert len(hist_resp.json()["messages"]) == 2
+
+            updated_threads = (await c1.get("/api/assistant/threads")).json()["threads"]
+            matched = [t for t in updated_threads if t["id"] == tid]
+            assert len(matched) == 1
+            assert matched[0]["title"].startswith("Prüfe bitte meinen ESP32 Bestand")
+
+            # Delete thread
+            del_resp = await c1.delete(f"/api/assistant/threads/{tid}")
+            assert del_resp.status_code == 200
+    finally:
+        AssistantService.set_test_overrides(llm_driver=None)
+        await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_assistant_tool_calls_json_steps_and_thinking_persistence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify tool_calls_json persists step duration_ms, status_label, errors, and <think> blocks."""
+    from sqlalchemy import select
+    from app.database import get_session_factory
+    from app.models import AssistantMessage
+
+    app, *_ = await _setup_test_app(tmp_path, monkeypatch, auth_mode="disabled")
+
+    async def _fake_driver(messages, tools, tool_runner, cfg):
+        await tool_runner("search_inventory", {"query": "resistor"})
+        await tool_runner("web_search", {"query": "ne555"})  # disabled -> error
+        return "<think>First check inventory, then web.</think>\nHier ist das Ergebnis.", 15, 25
+
+    AssistantService.set_test_overrides(llm_driver=_fake_driver)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/assistant/chat",
+                json={"message": "Finde Widerstände", "locale": "de"},
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["reply"] == "Hier ist das Ergebnis."
+            assert data["thinking"] == "First check inventory, then web."
+            assert len(data["tool_calls"]) == 2
+            assert data["tool_calls"][0]["tool"] == "search_inventory"
+            assert data["tool_calls"][0]["ok"] is True
+            assert data["tool_calls"][0]["duration_ms"] >= 1
+            assert "Treffer" in data["tool_calls"][0]["status_label"]
+            assert data["tool_calls"][1]["tool"] == "web_search"
+            assert data["tool_calls"][1]["ok"] is False
+            assert data["tool_calls"][1]["error"] == "web_search_disabled"
+
+        sf = get_session_factory()
+        async with sf() as session:
+            row = (
+                await session.execute(
+                    select(AssistantMessage).where(AssistantMessage.role == "assistant").order_by(AssistantMessage.id.desc())
+                )
+            ).scalar_one()
+            assert isinstance(row.tool_calls_json, dict)
+            assert row.tool_calls_json["thinking"] == "First check inventory, then web."
+            assert len(row.tool_calls_json["tool_calls"]) == 2
+    finally:
+        AssistantService.set_test_overrides(llm_driver=None)
+        await dispose_engine()

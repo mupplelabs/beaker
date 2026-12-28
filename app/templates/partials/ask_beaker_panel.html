@@ -112,6 +112,29 @@
           :role="msg.status === 'error' ? 'alert' : null"
           :data-testid="msg.status === 'error' ? 'assistant-error-msg' : null"
         >
+          <template x-if="msg.role === 'assistant' && ((msg.tool_calls && msg.tool_calls.length > 0) || msg.thinking)">
+            <details class="assistant-process-bar" data-testid="assistant-process-bar">
+              <summary class="assistant-process-summary" x-text="formatProcessSummary(msg)"></summary>
+              <div class="assistant-process-body mono">
+                <template x-if="msg.tool_calls && msg.tool_calls.length > 0">
+                  <div class="assistant-process-steps">
+                    <template x-for="(tc, tIdx) in msg.tool_calls" :key="tIdx">
+                      <div class="assistant-process-step" :class="{ 'is-error': tc.ok === false }">
+                        <span class="assistant-process-step-name" x-text="tc.tool"></span>
+                        <span class="assistant-process-step-status" x-text="tc.status_label || (tc.ok === false ? 'Error' : 'OK')"></span>
+                        <template x-if="tc.duration_ms">
+                          <span class="assistant-process-step-dur" x-text="formatStepDuration(tc.duration_ms)"></span>
+                        </template>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+                <template x-if="msg.thinking">
+                  <div class="assistant-process-think" x-text="msg.thinking"></div>
+                </template>
+              </div>
+            </details>
+          </template>
           <template x-if="msg.role === 'assistant'">
             <div class="assistant-msg-content-row">
               <template x-if="msg.status === 'error'">
@@ -302,7 +325,7 @@
     <div x-show="sending" x-cloak class="assistant-msg assistant-msg-bot">
       <div class="assistant-msg-bubble" style="display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary);">
         <span class="spinner" aria-hidden="true"></span>
-        <span>{{ t("assistant.thinking") }}</span>
+        <span x-text="loadingStatusText" data-testid="assistant-loading-status"></span>
       </div>
     </div>
     </div>

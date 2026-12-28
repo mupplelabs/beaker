@@ -2300,7 +2300,16 @@
     "retry_btn": "Nochmal senden",
     "aborted_msg": "Anfrage abgebrochen.",
     "action_executed_badge": "Ausgeführt",
-    "debug_details_label": "Technische Details"
+    "debug_details_label": "Technische Details",
+    "new_chat": "Neuer Chat",
+    "thread_select_label": "Chat auswählen",
+    "delete_thread": "Chat löschen",
+    "process_steps_one": "Schritt",
+    "process_steps_many": "Schritte",
+    "thinking_trace_label": "Gedankengang",
+    "status_searching_inventory": "Durchsuche Inventar …",
+    "status_searching_web": "Suche im Web …",
+    "status_formulating": "Formuliere Antwort …"
   },
   "shortcuts": {
     "action_undone": "Aktion rückgängig gemacht",

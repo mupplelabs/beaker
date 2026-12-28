@@ -585,10 +585,37 @@ class ProjectTask(SQLModel, table=True):
     overdue_notified_at: datetime | None = Field(default=None)
 
 
+class AssistantThread(SQLModel, table=True):
+    __tablename__ = "assistant_threads"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int | None = Field(
+        default=None,
+        sa_column=Column(
+            Integer,
+            ForeignKey("users.id", ondelete="CASCADE"),
+            nullable=True,
+            index=True,
+        ),
+    )
+    title: str = Field(default="Neuer Chat", max_length=120)
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+    updated_at: datetime = Field(default_factory=utcnow, index=True)
+
+
 class AssistantMessage(SQLModel, table=True):
     __tablename__ = "assistant_messages"
 
     id: int | None = Field(default=None, primary_key=True)
+    thread_id: int | None = Field(
+        default=None,
+        sa_column=Column(
+            Integer,
+            ForeignKey("assistant_threads.id", ondelete="CASCADE"),
+            nullable=True,
+            index=True,
+        ),
+    )
     user_id: int | None = Field(
         default=None,
         sa_column=Column(

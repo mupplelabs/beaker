@@ -19129,6 +19129,72 @@ body.kiosk-mode .scanner-mode-switch .segmented-pill { min-block-size: 48px; pad
 .assistant-debug-key {
   color: var(--text-muted, var(--text-secondary));
 }
+.assistant-thread-select {
+  max-width: 150px;
+  height: 28px;
+  padding: 2px 6px;
+  font-size: 0.75rem;
+}
+.assistant-process-bar {
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.16);
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.assistant-process-summary {
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.assistant-process-summary:hover {
+  color: var(--text-bright);
+}
+.assistant-process-body {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 6px;
+  font-size: 0.7rem;
+}
+.assistant-process-steps {
+  display: grid;
+  gap: 3px;
+}
+.assistant-process-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.assistant-process-step.is-error .assistant-process-step-status {
+  color: var(--danger, #f87171);
+}
+.assistant-process-step-name {
+  font-weight: 600;
+  color: var(--text-bright);
+}
+.assistant-process-step-dur {
+  margin-left: auto;
+  color: var(--text-muted, var(--text-secondary));
+}
+.assistant-process-think {
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text-muted, var(--text-secondary));
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}
 .assistant-msg-text {
   white-space: pre-wrap;
   word-break: break-word;

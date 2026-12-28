@@ -202,6 +202,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "HA_WEBHOOK_SECRET",
         "assistant.web_search_enabled",
         "assistant.searxng_url",
+        "assistant.max_threads_per_user",
         "WEB_SEARCH_ENABLED",
         "notifications.webhook_enabled",
         "notifications.webhook_url",
@@ -422,6 +423,7 @@ class EffectiveHomeAssistantConfig:
 class EffectiveAssistantConfig:
     web_search_enabled: bool
     searxng_url: str
+    max_threads_per_user: int = 10
 
     @property
     def can_web_search(self) -> bool:
@@ -2344,9 +2346,17 @@ class SettingsService:
             ("assistant.searxng_url", "distributors.searxng_url"),
             env.searxng_url,
         )
+        max_threads = 10
+        if "assistant.max_threads_per_user" in rows:
+            try:
+                max_threads = int(rows["assistant.max_threads_per_user"].value_json)
+            except (TypeError, ValueError):
+                max_threads = 10
+        max_threads = max(1, min(50, max_threads))
         return EffectiveAssistantConfig(
             web_search_enabled=cls._coerce_bool(raw_en, env.web_search_enabled),
             searxng_url=searxng_url.strip().rstrip("/"),
+            max_threads_per_user=max_threads,
         )
 
     @classmethod
@@ -2356,6 +2366,7 @@ class SettingsService:
         *,
         web_search_enabled: bool = False,
         searxng_url: str | None = None,
+        max_threads_per_user: int | None = None,
         user_id: int | None = None,
     ) -> EffectiveAssistantConfig:
         updates: dict[str, Any] = {
@@ -2363,6 +2374,8 @@ class SettingsService:
         }
         if searxng_url is not None:
             updates["assistant.searxng_url"] = searxng_url.strip().rstrip("/")[:300]
+        if max_threads_per_user is not None:
+            updates["assistant.max_threads_per_user"] = max(1, min(50, int(max_threads_per_user)))
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_assistant_config(session)
 
@@ -2672,6 +2685,7 @@ class SettingsService:
                 "ha.has_webhook_secret": ha.has_webhook_secret,
                 "assistant.web_search_enabled": assistant.web_search_enabled,
                 "assistant.searxng_url": assistant.searxng_url,
+                "assistant.max_threads_per_user": assistant.max_threads_per_user,
                 "plugins.states": plugin_states,
             },
             "themes": {
