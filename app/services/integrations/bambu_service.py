@@ -30,6 +30,10 @@ from app.database import get_session_factory
 from app.models import Item, ItemStock, RestockStatus, TransactionReason, User
 from app.models.entities import utcnow
 from app.services.filament_service import FilamentService
+from app.services.integrations._bambu_ftps import (
+    SlicedJobData,
+    fetch_and_parse_sliced_job,
+)
 from app.services.integrations._mqtt import MqttTransportError, mqtt_poll_single_report
 from app.services.integrations.home_assistant_service import HomeAssistantService
 from app.services.inventory_service import InventoryService
@@ -53,6 +57,7 @@ DEFAULT_SPOOL_CAPACITY_G = 1000.0
 MIN_DEDUCTION_THRESHOLD_G = 1.0
 
 MqttPollerFn = Callable[..., Awaitable[str]]
+FtpsFetcherFn = Callable[..., Awaitable[SlicedJobData]]
 
 
 def _clean_rfid_uid(raw: Any) -> str:
@@ -172,6 +177,11 @@ class AmsStatusSnapshot:
     active_slot: int | None = None
     job_id: str = ""
     job_used_g: float | None = None
+    subtask_name: str = ""
+    gcode_file: str = ""
+    mc_percent: int | None = None
+    layer_num: int | None = None
+    ams_mapping: list[int] = field(default_factory=list)
     slots: list[AmsSlotStatus] = field(default_factory=list)
     deductions: list[dict[str, Any]] = field(default_factory=list)
     updated_at: str = ""
@@ -183,6 +193,11 @@ class AmsStatusSnapshot:
             "active_slot": self.active_slot,
             "job_id": self.job_id,
             "job_used_g": self.job_used_g,
+            "subtask_name": self.subtask_name,
+            "gcode_file": self.gcode_file,
+            "mc_percent": self.mc_percent,
+            "layer_num": self.layer_num,
+            "ams_mapping": list(self.ams_mapping),
             "slots": [s.to_dict() for s in self.slots],
             "deductions": list(self.deductions),
             "updated_at": self.updated_at,
@@ -263,6 +278,17 @@ class AmsStatusSnapshot:
             active_slot=int(raw["active_slot"]) if raw.get("active_slot") is not None else None,
             job_id=str(raw.get("job_id") or ""),
             job_used_g=float(raw["job_used_g"]) if raw.get("job_used_g") is not None else None,
+            subtask_name=str(raw.get("subtask_name") or ""),
+            gcode_file=str(raw.get("gcode_file") or ""),
+            mc_percent=_opt_int(raw.get("mc_percent")),
+            layer_num=_opt_int(raw.get("layer_num")),
+            ams_mapping=[
+                int(x)
+                for x in (raw.get("ams_mapping") or [])
+                if isinstance(x, (int, float, str))
+            ]
+            if isinstance(raw.get("ams_mapping"), list)
+            else [],
             slots=slots,
             deductions=list(raw.get("deductions") or []),
             updated_at=str(raw.get("updated_at") or ""),
@@ -273,13 +299,20 @@ class BambuService:
     """Bambu Lab AMS spool synchronization, consumption deduction, and optional MQTT polling."""
 
     _mqtt_poller_override: MqttPollerFn | None = None
+    _ftps_fetcher_override: FtpsFetcherFn | None = None
     _listener_task: asyncio.Task[None] | None = None
     _stop_event: asyncio.Event | None = None
     _wake_event: asyncio.Event | None = None
 
     @classmethod
-    def set_test_overrides(cls, *, mqtt_poller: MqttPollerFn | None = None) -> None:
+    def set_test_overrides(
+        cls,
+        *,
+        mqtt_poller: MqttPollerFn | None = None,
+        ftps_fetcher: FtpsFetcherFn | None = None,
+    ) -> None:
         cls._mqtt_poller_override = mqtt_poller
+        cls._ftps_fetcher_override = ftps_fetcher
 
     @staticmethod
     def parse_ams_report(
@@ -306,6 +339,25 @@ class BambuService:
             or data.get("job_id")
             or ""
         ).strip()
+        subtask_name = str(
+            root.get("subtask_name") or data.get("subtask_name") or ""
+        ).strip()
+        gcode_file = str(
+            root.get("gcode_file")
+            or root.get("file")
+            or data.get("gcode_file")
+            or ""
+        ).strip()
+        mc_percent = _opt_int(
+            root.get("mc_percent")
+            if root.get("mc_percent") is not None
+            else data.get("mc_percent")
+        )
+        layer_num = _opt_int(
+            root.get("layer_num")
+            if root.get("layer_num") is not None
+            else data.get("layer_num")
+        )
 
         raw_job_used = (
             root.get("filament_used_g")
@@ -552,12 +604,29 @@ class BambuService:
                     )
                 )
 
+        raw_mapping = root.get("ams_mapping")
+        if raw_mapping is None and isinstance(ams_block, dict):
+            raw_mapping = ams_block.get("ams_mapping")
+        if raw_mapping is None:
+            raw_mapping = root.get("ams_mapping2")
+        ams_mapping: list[int] = []
+        if isinstance(raw_mapping, list):
+            for entry in raw_mapping:
+                parsed = _opt_int(entry)
+                if parsed is not None:
+                    ams_mapping.append(parsed)
+
         return AmsStatusSnapshot(
             serial=str(data.get("serial") or root.get("serial") or serial or ""),
             gcode_state=gcode_state,
             active_slot=active_slot,
             job_id=job_id,
             job_used_g=job_used_g,
+            subtask_name=subtask_name,
+            gcode_file=gcode_file,
+            mc_percent=mc_percent,
+            layer_num=layer_num,
+            ams_mapping=ams_mapping,
             slots=slots,
             updated_at=utcnow().isoformat(),
         )
@@ -697,6 +766,97 @@ class BambuService:
         await session.commit()
         return new_net
 
+    @staticmethod
+    def _effective_job_id(snapshot: AmsStatusSnapshot) -> str:
+        if snapshot.job_id:
+            return snapshot.job_id
+        if snapshot.subtask_name or snapshot.gcode_file:
+            return f"{snapshot.subtask_name}:{snapshot.gcode_file}".strip(":")
+        return ""
+
+    @staticmethod
+    def _job_cache_key(printer_id: str, snapshot: AmsStatusSnapshot) -> str:
+        eff_id = BambuService._effective_job_id(snapshot)
+        return f"{printer_id}:{eff_id}" if eff_id else ""
+
+    @classmethod
+    async def _resolve_ftps_credentials(
+        cls, session: AsyncSession, printer_id: str, cfg: Any
+    ) -> tuple[str, str]:
+        printers = await SettingsService.list_bambu_printers(session)
+        for p in printers:
+            if printer_id in (p.serial_number, p.printer_id):
+                return (p.host or "").strip(), p.access_code or ""
+        return (cfg.host or "").strip(), cfg.access_code or ""
+
+    @staticmethod
+    def _find_slot_for_sliced_filament(
+        snapshot: AmsStatusSnapshot,
+        fil: Any,
+    ) -> AmsSlotStatus | None:
+        # 1) Primary: explicit ams_mapping (0-based slicer index -> physical tray 0..15)
+        idx = int(fil.filament_id) - 1
+        if 0 <= idx < len(snapshot.ams_mapping):
+            mapped_tray = snapshot.ams_mapping[idx]
+            if mapped_tray >= 0 and mapped_tray < 250:
+                target_ams_id = mapped_tray // 4
+                target_slot_num = (mapped_tray % 4) + 1
+                for s in snapshot.slots:
+                    if not s.empty and s.ams_id == target_ams_id and s.slot == target_slot_num:
+                        return s
+
+        # 2) Fallback: match by normalized color_hex + material
+        fil_hex = normalize_hex(fil.color_hex) or ""
+        fil_mat = normalize_material(fil.material) or str(fil.material or "").upper()
+        for s in snapshot.slots:
+            if s.empty:
+                continue
+            s_hex = normalize_hex(s.color_hex) or ""
+            s_mat = normalize_material(s.material) or str(s.material or "").upper()
+            if fil_hex and s_hex == fil_hex and (not fil_mat or s_mat == fil_mat):
+                return s
+        return None
+
+    @classmethod
+    def _apply_sliced_job_to_slots(
+        cls,
+        snapshot: AmsStatusSnapshot,
+        sliced_job: SlicedJobData,
+        *,
+        deduct_on_failed: bool,
+    ) -> None:
+        is_finished = snapshot.gcode_state in ("FINISH", "FINISHED", "COMPLETED")
+        is_failed = snapshot.gcode_state in ("FAILED", "CANCELLED")
+        if not is_finished and not (is_failed and deduct_on_failed):
+            return
+
+        single_filament = len(sliced_job.filaments) == 1
+        for fil in sliced_job.filaments:
+            slot = cls._find_slot_for_sliced_filament(snapshot, fil)
+            if slot is None and single_filament and snapshot.active_slot is not None:
+                slot = next(
+                    (
+                        s
+                        for s in snapshot.slots
+                        if not s.empty and s.slot == snapshot.active_slot
+                    ),
+                    None,
+                )
+            if slot is None or slot.used_g is not None:
+                continue
+
+            grams: float | None = None
+            if is_finished:
+                grams = fil.used_g
+            elif is_failed:
+                if snapshot.layer_num is not None:
+                    grams = sliced_job.grams_at_layer(fil.filament_id, snapshot.layer_num)
+                if grams is None and snapshot.mc_percent is not None and snapshot.mc_percent > 0:
+                    grams = round(fil.used_g * (snapshot.mc_percent / 100.0), 1)
+
+            if grams is not None and grams >= MIN_DEDUCTION_THRESHOLD_G:
+                slot.used_g = round(grams, 1)
+
     @classmethod
     async def process_event(
         cls,
@@ -727,6 +887,12 @@ class BambuService:
             rows["bambu.processed_jobs"].value_json, list
         ):
             processed_jobs = [str(j) for j in rows["bambu.processed_jobs"].value_json if j]
+
+        sliced_job_cache: dict[str, Any] = {}
+        if "bambu.sliced_job_cache" in rows and isinstance(
+            rows["bambu.sliced_job_cache"].value_json, dict
+        ):
+            sliced_job_cache = dict(rows["bambu.sliced_job_cache"].value_json)
 
         all_states: dict[str, Any] = {}
         if "bambu.last_ams_states" in rows and isinstance(
@@ -768,7 +934,56 @@ class BambuService:
             if it.id is not None:
                 candidates_by_id[it.id] = (it, net_g)
 
-        job_already_done = bool(snapshot.job_id and snapshot.job_id in processed_jobs)
+        effective_job_id = cls._effective_job_id(snapshot)
+        job_already_done = bool(effective_job_id and effective_job_id in processed_jobs)
+        cache_key = cls._job_cache_key(printer_id, snapshot)
+        sliced_cache_dirty = False
+
+        if (
+            cfg.ftps_gcode_tracking_enabled
+            and cache_key
+            and not job_already_done
+            and snapshot.gcode_state
+            in ("RUNNING", "PREPARE", "FINISH", "FINISHED", "COMPLETED", "FAILED", "CANCELLED")
+        ):
+            if cache_key not in sliced_job_cache and (
+                snapshot.gcode_file or snapshot.subtask_name or cls._ftps_fetcher_override is not None
+            ):
+                ftps_host, ftps_code = await cls._resolve_ftps_credentials(
+                    session, printer_id, cfg
+                )
+                if (ftps_host and ftps_code) or cls._ftps_fetcher_override is not None:
+                    fetcher = cls._ftps_fetcher_override or fetch_and_parse_sliced_job
+                    try:
+                        sliced_job = await fetcher(
+                            host=ftps_host,
+                            access_code=ftps_code,
+                            gcode_file=snapshot.gcode_file,
+                            subtask_name=snapshot.subtask_name,
+                            job_id=effective_job_id,
+                            port=cfg.ftps_port,
+                        )
+                        sliced_job_cache[cache_key] = sliced_job.to_dict()
+                        # Keep only the most recent 10 cached jobs
+                        if len(sliced_job_cache) > 10:
+                            for old_k in list(sliced_job_cache.keys())[:-10]:
+                                sliced_job_cache.pop(old_k, None)
+                        sliced_cache_dirty = True
+                    except Exception as exc:
+                        logger.warning(
+                            "Bambu FTPS .gcode.3mf fetch skipped for %s (%s): %s",
+                            printer_id,
+                            cache_key,
+                            exc,
+                        )
+
+            if cache_key in sliced_job_cache and isinstance(sliced_job_cache[cache_key], dict):
+                cls._apply_sliced_job_to_slots(
+                    snapshot,
+                    SlicedJobData.from_dict(sliced_job_cache[cache_key]),
+                    deduct_on_failed=cfg.deduct_on_failed,
+                )
+
         deducted_item_ids: set[int] = set()
         active_matched_ids: set[int] = set()
 
@@ -922,9 +1137,11 @@ class BambuService:
             "bambu.last_ams_state": snap_dict,
             "bambu.last_ams_states": all_states,
         }
-        if snapshot.job_id and snapshot.deductions and not job_already_done:
-            processed_jobs.append(snapshot.job_id)
+        if effective_job_id and snapshot.deductions and not job_already_done:
+            processed_jobs.append(effective_job_id)
             updates["bambu.processed_jobs"] = processed_jobs[-50:]
+        if sliced_cache_dirty:
+            updates["bambu.sliced_job_cache"] = sliced_job_cache
 
         await SettingsService.update_many(session, updates, user_id=actor_user_id)
         return snapshot

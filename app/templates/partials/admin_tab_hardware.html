@@ -224,6 +224,38 @@
 
     <div class="settings-row">
       <div class="settings-row-info">
+        <label for="bambu-ftps-gcode-tracking" class="settings-row-title">FTPS .gcode.3mf Consumption Tracking</label>
+        <p class="settings-row-desc">Automatically fetch sliced .gcode.3mf files via FTPS (port 990) on print start to track exact filament usage for non-RFID spools.</p>
+      </div>
+      <div class="settings-row-control">
+        <input
+          type="checkbox"
+          id="bambu-ftps-gcode-tracking"
+          name="ftps_gcode_tracking_enabled"
+          value="true"
+          {% if bambu_cfg.ftps_gcode_tracking_enabled %}checked{% endif %}
+        >
+      </div>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="bambu-deduct-on-failed" class="settings-row-title">Deduct on Failed / Cancelled Prints</label>
+        <p class="settings-row-desc">Deduct cumulative layer-by-layer filament usage up to the last reported layer when a print fails or is cancelled.</p>
+      </div>
+      <div class="settings-row-control">
+        <input
+          type="checkbox"
+          id="bambu-deduct-on-failed"
+          name="deduct_on_failed"
+          value="true"
+          {% if bambu_cfg.deduct_on_failed %}checked{% endif %}
+        >
+      </div>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row-info">
         <span class="settings-row-title">BBL Filament Profile Cache</span>
         {% if bambu_profile_cache_status is defined and bambu_profile_cache_status.exists %}
           <p class="settings-row-desc mono" data-testid="bambu-profile-cache-status">
