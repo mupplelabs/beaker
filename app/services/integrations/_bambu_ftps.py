@@ -472,9 +472,11 @@ def _download_3mf_sync(
             except ftplib.error_perm:
                 continue
 
-        # Fallback: scan /cache, /, and /sdcard for matching .gcode.3mf
+        # Fallback: scan /cache, /, and /sdcard for matching or most-recently-modified .gcode.3mf
         sn_lower = (subtask_name or "").strip().lower()
+        stem = re.sub(r"\.(gcode\.3mf|3mf|gcode)$", "", sn_lower) if sn_lower else ""
         seen_files: list[str] = []
+        all_three_mfs: list[str] = []
         for directory in ("/cache", "/", "/sdcard"):
             try:
                 entries = ftp.nlst(directory)
@@ -486,22 +488,46 @@ def _download_3mf_sync(
                 if e.lower().endswith((".gcode.3mf", ".3mf"))
             ]
             seen_files.extend(three_mfs)
+            all_three_mfs.extend(three_mfs)
             if not three_mfs:
                 continue
-            chosen = None
-            if sn_lower:
-                stem = re.sub(r"\.(gcode\.3mf|3mf|gcode)$", "", sn_lower)
+            if stem:
                 for p in three_mfs:
-                    if stem and stem in posixpath.basename(p).lower():
-                        chosen = p
+                    if stem in posixpath.basename(p).lower():
+                        buf = io.BytesIO()
+                        ftp.retrbinary(f"RETR {p}", buf.write)
+                        return p, buf.getvalue()
+
+        # If subtask_name (e.g. plate name "SpoolBox_Deckel" or unsaved "(Nicht_gespeichert)")
+        # does not match the project filename, pick the most recently modified .gcode.3mf via MDTM.
+        if all_three_mfs:
+            latest_path: str | None = None
+            latest_mtime = ""
+            for p in all_three_mfs:
+                try:
+                    resp = ftp.voidcmd(f"MDTM {p}")
+                    # Format: "213 YYYYMMDDHHMMSS"
+                    parts = resp.strip().split(None, 1)
+                    mtime = parts[1] if len(parts) == 2 else ""
+                    if mtime > latest_mtime:
+                        latest_mtime = mtime
+                        latest_path = p
+                except ftplib.error_perm:
+                    continue
+
+            if latest_path is None:
+                for unsaved_name in ("(nicht_gespeichert)", "(unsaved)"):
+                    for p in all_three_mfs:
+                        if unsaved_name in posixpath.basename(p).lower():
+                            latest_path = p
+                            break
+                    if latest_path:
                         break
-            elif three_mfs:
-                chosen = three_mfs[-1]
-            if chosen is None:
-                continue
-            buf = io.BytesIO()
-            ftp.retrbinary(f"RETR {chosen}", buf.write)
-            return chosen, buf.getvalue()
+
+            if latest_path is not None:
+                buf = io.BytesIO()
+                ftp.retrbinary(f"RETR {latest_path}", buf.write)
+                return latest_path, buf.getvalue()
 
         raise BambuFtpsError(
             f"No matching .gcode.3mf for subtask='{subtask_name}' gcode_file='{gcode_file}' "
