@@ -824,6 +824,7 @@ class BambuService:
         sliced_job: SlicedJobData,
         *,
         deduct_on_failed: bool,
+        include_rfid_spools: bool = False,
     ) -> None:
         is_finished = snapshot.gcode_state in ("FINISH", "FINISHED", "COMPLETED")
         is_failed = snapshot.gcode_state in ("FAILED", "CANCELLED")
@@ -843,6 +844,8 @@ class BambuService:
                     None,
                 )
             if slot is None or slot.used_g is not None:
+                continue
+            if slot.has_rfid and not include_rfid_spools:
                 continue
 
             grams: float | None = None
@@ -997,6 +1000,7 @@ class BambuService:
                     snapshot,
                     SlicedJobData.from_dict(sliced_job_cache[cache_key]),
                     deduct_on_failed=cfg.deduct_on_failed,
+                    include_rfid_spools=cfg.ftps_include_rfid_spools,
                 )
 
         deducted_item_ids: set[int] = set()
@@ -1106,8 +1110,10 @@ class BambuService:
             ):
                 consumed_g = snapshot.job_used_g
             # 2) AMS RFID remain-% delta deduction against current net weight
+            #    (disabled when FTPS opt-in for RFID spools is active to avoid double deduction)
             elif (
-                slot.estimated_remaining_g is not None
+                not (cfg.ftps_gcode_tracking_enabled and cfg.ftps_include_rfid_spools)
+                and slot.estimated_remaining_g is not None
                 and item.id not in deducted_item_ids
                 and (current_net - slot.estimated_remaining_g) >= MIN_DEDUCTION_THRESHOLD_G
             ):

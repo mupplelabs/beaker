@@ -12,9 +12,13 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.database import configure_engine, dispose_engine, get_session_factory, init_db
 from app.models import Item, ItemStock, StockTransaction, StorageLocation, TransactionReason
-from app.services import AuthService
+from app.services import AuthService, SettingsService
 from app.services.integrations import BambuService
-from app.services.integrations._bambu_ftps import parse_sliced_3mf
+from app.services.integrations._bambu_ftps import (
+    BambuFtpsError,
+    _download_3mf_sync,
+    parse_sliced_3mf,
+)
 from app.services.integrations.ams_sync_service import AmsSyncService
 
 
@@ -333,3 +337,156 @@ async def test_failed_print_deducts_exact_layer_cumulative_grams(tmp_path: Path,
             await session.execute(select(ItemStock).where(ItemStock.item_id == spool_id))
         ).scalar_one()
         assert stock.quantity == 770.0
+
+
+def test_download_3mf_sync_strict_matching_and_unsaved_fallback(monkeypatch):
+    import ftplib as _ftplib
+    from app.services.integrations import _bambu_ftps
+
+    fake_files = {
+        "/Körper1.gcode.3mf": b"OLD_WRONG_FILE",
+        "/(Nicht_gespeichert).gcode.3mf": b"UNSAVED_PROJECT_BYTES",
+    }
+
+    class _FakeFTP:
+        def __init__(self, **_kwargs):
+            pass
+
+        def connect(self, **_kwargs):
+            return "220 OK"
+
+        def login(self, **_kwargs):
+            return "230 OK"
+
+        def prot_p(self):
+            return "200 OK"
+
+        def nlst(self, directory):
+            if directory == "/":
+                return list(fake_files.keys())
+            return []
+
+        def retrbinary(self, cmd, callback):
+            path = cmd.split(" ", 1)[1]
+            if path not in fake_files:
+                raise _ftplib.error_perm("550 Not found")
+            callback(fake_files[path])
+
+        def quit(self):
+            pass
+
+    monkeypatch.setattr(_bambu_ftps, "ImplicitFTP_TLS", _FakeFTP)
+
+    # 1) Unmatched subtask_name picks explicit /(Nicht_gespeichert).gcode.3mf
+    path, raw = _download_3mf_sync(
+        host="192.168.1.50",
+        port=990,
+        access_code="12345678",
+        gcode_file="/data/Metadata/plate_2.gcode",
+        subtask_name="SpoolBox_Boden",
+        timeout=5.0,
+    )
+    assert path == "/(Nicht_gespeichert).gcode.3mf"
+    assert raw == b"UNSAVED_PROJECT_BYTES"
+
+    # 2) Without (Nicht_gespeichert)/(unsaved) and without name match -> skips with BambuFtpsError
+    fake_files.pop("/(Nicht_gespeichert).gcode.3mf")
+    with pytest.raises(BambuFtpsError, match="No matching .gcode.3mf"):
+        _download_3mf_sync(
+            host="192.168.1.50",
+            port=990,
+            access_code="12345678",
+            gcode_file="/data/Metadata/plate_2.gcode",
+            subtask_name="SpoolBox_Boden",
+            timeout=5.0,
+        )
+
+
+@pytest.mark.asyncio
+async def test_ftps_rfid_opt_in_controls_rfid_slot_deduction(tmp_path: Path, monkeypatch):
+    factory = await _setup_db(tmp_path, monkeypatch)
+    async with factory() as session:
+        rfid_spool = await _create_filament_spool(
+            session,
+            code="FIL-RFID-01",
+            name="Bambu PLA Basic Jade White",
+            material="PLA",
+            color_hex="#FFFFFF",
+            net_g=700.0,
+            rfid_uid="8ED5B89900000100",
+        )
+        rfid_id = rfid_spool.id
+
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <plate>
+    <metadata key="index" value="1"/>
+    <filament id="1" type="PLA" color="#FFFFFF" used_m="4.0" used_g="12.0"/>
+  </plate>
+</config>"""
+    gcode = "M83\n; layer num/total_layer_count: 1/1\nT0\nG1 X10 Y10 E4000\n"
+    parsed_job = parse_sliced_3mf(
+        _build_test_3mf_bytes(slice_info_xml=xml, plate_gcode=gcode),
+        job_id="job-rfid-1",
+    )
+
+    async def _fake_ftps_fetch(**_kwargs):
+        return parsed_job
+
+    BambuService.set_test_overrides(ftps_fetcher=_fake_ftps_fetch)
+
+    def _rfid_payload(state: str, job_id: str, remain_pct: int) -> dict:
+        return {
+            "print": {
+                "gcode_state": state,
+                "subtask_id": job_id,
+                "subtask_name": "WhiteClip",
+                "ams_mapping": [0],
+                "ams": {
+                    "tray_now": "0",
+                    "ams": [
+                        {
+                            "id": "0",
+                            "tray": [
+                                {
+                                    "id": "0",
+                                    "tray_type": "PLA",
+                                    "tray_color": "FFFFFFFF",
+                                    "remain": remain_pct,
+                                    "tag_uid": "8ED5B89900000100",
+                                    "tray_weight": "1000",
+                                }
+                            ],
+                        }
+                    ],
+                },
+            }
+        }
+
+    # Default (ftps_include_rfid_spools=False): FTPS skips RFID slot, remain=70 keeps 700.0g
+    async with factory() as session:
+        await BambuService.process_event(session, _rfid_payload("RUNNING", "job-rfid-1", 70))
+        snap = await BambuService.process_event(session, _rfid_payload("FINISH", "job-rfid-1", 70))
+        assert snap.deductions == []
+
+    # Enable opt-in (ftps_include_rfid_spools=True): FTPS deducts 12.0g, and remain=68 on next poll does NOT double-deduct
+    async with factory() as session:
+        await SettingsService.update_many(
+            session, {"bambu.ftps_include_rfid_spools": True}, user_id=1
+        )
+        parsed_job.job_id = "job-rfid-2"
+        await BambuService.process_event(session, _rfid_payload("RUNNING", "job-rfid-2", 70))
+        snap2 = await BambuService.process_event(session, _rfid_payload("FINISH", "job-rfid-2", 70))
+        assert len(snap2.deductions) == 1
+        assert snap2.deductions[0]["consumed_g"] == 12.0
+        assert snap2.deductions[0]["remaining_net_g"] == 688.0
+
+        # Subsequent IDLE poll where printer RFID jumps to 68% (680g) must NOT deduct another 8g
+        snap_idle = await BambuService.process_event(session, _rfid_payload("IDLE", "", 68))
+        assert snap_idle.deductions == []
+
+    async with factory() as session:
+        stock = (
+            await session.execute(select(ItemStock).where(ItemStock.item_id == rfid_id))
+        ).scalar_one()
+        assert stock.quantity == 688.0

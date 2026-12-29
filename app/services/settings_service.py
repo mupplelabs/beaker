@@ -176,6 +176,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "bambu.ftps_gcode_tracking_enabled",
         "bambu.ftps_port",
         "bambu.deduct_on_failed",
+        "bambu.ftps_include_rfid_spools",
         "bambu.profile_cache_url",
         "bambu.profile_cache_count",
         "bambu.profile_cache_last_synced_at",
@@ -393,6 +394,7 @@ class EffectiveBambuConfig:
     ftps_gcode_tracking_enabled: bool = True
     ftps_port: int = 990
     deduct_on_failed: bool = True
+    ftps_include_rfid_spools: bool = False
 
     @property
     def is_configured(self) -> bool:
@@ -1876,6 +1878,12 @@ class SettingsService:
             else True,
             True,
         )
+        ftps_include_rfid_spools = cls._coerce_bool(
+            rows["bambu.ftps_include_rfid_spools"].value_json
+            if "bambu.ftps_include_rfid_spools" in rows
+            else False,
+            False,
+        )
 
         enabled_printers = [p for p in printers if p.enabled]
         active_printers = [
@@ -1907,6 +1915,7 @@ class SettingsService:
                 ftps_gcode_tracking_enabled=ftps_enabled,
                 ftps_port=ftps_port,
                 deduct_on_failed=deduct_on_failed,
+                ftps_include_rfid_spools=ftps_include_rfid_spools,
             )
 
         raw_en = (
@@ -1948,6 +1957,7 @@ class SettingsService:
             ftps_gcode_tracking_enabled=ftps_enabled,
             ftps_port=ftps_port,
             deduct_on_failed=deduct_on_failed,
+            ftps_include_rfid_spools=ftps_include_rfid_spools,
         )
 
     @classmethod
@@ -1968,6 +1978,7 @@ class SettingsService:
         ftps_gcode_tracking_enabled: bool | None = None,
         ftps_port: int | None = None,
         deduct_on_failed: bool | None = None,
+        ftps_include_rfid_spools: bool | None = None,
         user_id: int | None = None,
     ) -> EffectiveBambuConfig:
         existing = await cls.get_effective_bambu_config(session)
@@ -2006,6 +2017,8 @@ class SettingsService:
                 updates["bambu.ftps_port"] = 990
         if deduct_on_failed is not None:
             updates["bambu.deduct_on_failed"] = bool(deduct_on_failed)
+        if ftps_include_rfid_spools is not None:
+            updates["bambu.ftps_include_rfid_spools"] = bool(ftps_include_rfid_spools)
         resolved_code = existing.access_code if existing.has_access_code else ""
         if clear_access_code:
             resolved_code = ""
@@ -2726,6 +2739,7 @@ class SettingsService:
                 "bambu.ftps_gcode_tracking_enabled": bambu.ftps_gcode_tracking_enabled,
                 "bambu.ftps_port": bambu.ftps_port,
                 "bambu.deduct_on_failed": bambu.deduct_on_failed,
+                "bambu.ftps_include_rfid_spools": bambu.ftps_include_rfid_spools,
                 "ha.enabled": ha.enabled,
                 "ha.mqtt_host": ha.mqtt_host,
                 "ha.mqtt_port": ha.mqtt_port,

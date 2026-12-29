@@ -217,6 +217,7 @@ async def save_bambu_polling_settings(
     unknown_spool_mode: str = Form(default="review_queue"),
     ftps_gcode_tracking_enabled: bool = Form(default=False),
     deduct_on_failed: bool = Form(default=False),
+    ftps_include_rfid_spools: bool = Form(default=False),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
 ) -> Response:
@@ -232,6 +233,7 @@ async def save_bambu_polling_settings(
             {
                 "bambu.ftps_gcode_tracking_enabled": bool(ftps_gcode_tracking_enabled),
                 "bambu.deduct_on_failed": bool(deduct_on_failed),
+                "bambu.ftps_include_rfid_spools": bool(ftps_include_rfid_spools),
             },
             user_id=current_user.id,
         )

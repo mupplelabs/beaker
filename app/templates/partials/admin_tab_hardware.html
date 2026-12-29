@@ -256,6 +256,22 @@
 
     <div class="settings-row">
       <div class="settings-row-info">
+        <label for="bambu-ftps-include-rfid" class="settings-row-title">Use FTPS for Bambu RFID Spools (Opt-in)</label>
+        <p class="settings-row-desc">Track Bambu Lab RFID spools at 0.1 g precision via .gcode.3mf instead of 1% RFID steps (disables remain-% delta deduction to avoid double counting).</p>
+      </div>
+      <div class="settings-row-control">
+        <input
+          type="checkbox"
+          id="bambu-ftps-include-rfid"
+          name="ftps_include_rfid_spools"
+          value="true"
+          {% if bambu_cfg.ftps_include_rfid_spools %}checked{% endif %}
+        >
+      </div>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row-info">
         <span class="settings-row-title">BBL Filament Profile Cache</span>
         {% if bambu_profile_cache_status is defined and bambu_profile_cache_status.exists %}
           <p class="settings-row-desc mono" data-testid="bambu-profile-cache-status">
