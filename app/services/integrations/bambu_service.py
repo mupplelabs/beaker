@@ -1026,15 +1026,36 @@ class BambuService:
             )
 
             if slot.empty:
+                await AmsSyncService.clear_slot_mapping(
+                    session,
+                    printer_id=printer_id,
+                    slot_index=slot.slot,
+                    ams_id=slot.ams_id,
+                    user_id=user_id,
+                )
                 continue
 
             matched = cls.match_spool_to_item(slot, candidates)
             if matched is None:
                 mapped_id = AmsSyncService.resolve_mapped_item_id(
-                    slot_mappings, printer_id=printer_id, slot_index=slot.slot
+                    slot_mappings,
+                    printer_id=printer_id,
+                    slot_index=slot.slot,
+                    ams_id=slot.ams_id,
+                    rfid_uid=slot.rfid_uid,
+                    slot_signature=curr_sig,
+                    prev_signature=prev_sig,
                 )
                 if mapped_id is not None and mapped_id in candidates_by_id:
                     matched = candidates_by_id[mapped_id]
+                else:
+                    await AmsSyncService.clear_slot_mapping(
+                        session,
+                        printer_id=printer_id,
+                        slot_index=slot.slot,
+                        ams_id=slot.ams_id,
+                        user_id=user_id,
+                    )
 
             if matched is None:
                 unknown_consumed = 0.0
@@ -1145,12 +1166,27 @@ class BambuService:
                     }
                 )
 
+        # Resolve any pending spool_removed events for spools currently present in AMS
+        for matched_id in active_matched_ids:
+            await AmsSyncService.resolve_pending_removed_events(session, item_id=matched_id)
+
         # Restore any spool that was in a slot previously and is no longer matched in any slot
         for prev_slot in prev_slots_by_num.values():
             if prev_slot.matched_item_id and prev_slot.matched_item_id not in active_matched_ids:
                 prev_pair = candidates_by_id.get(prev_slot.matched_item_id)
                 if prev_pair is not None:
-                    await AmsSyncService.restore_spool_from_ams(session, prev_pair[0])
+                    prev_item = prev_pair[0]
+                    raw_prev_loc = (prev_item.attributes or {}).get("ams_prev_location_id")
+                    prev_loc_id = int(raw_prev_loc) if raw_prev_loc is not None else None
+                    await AmsSyncService.restore_spool_from_ams(session, prev_item)
+                    await AmsSyncService.handle_removed_spool(
+                        session,
+                        item=prev_item,
+                        printer_id=printer_id,
+                        slot_index=prev_slot.slot,
+                        ams_id=prev_slot.ams_id,
+                        prev_location_id=prev_loc_id,
+                    )
 
         snap_dict = snapshot.to_dict()
         all_states[printer_id] = snap_dict
@@ -1540,23 +1576,25 @@ class BambuService:
             evt_ams_id = int(meta.get("ams_id", 0) or 0)
             ams_letter = chr(65 + evt_ams_id) if 0 <= evt_ams_id < 26 else str(evt_ams_id)
             slot_num = evt.last_slot_index or evt.slot_index
+            is_removed_evt = getattr(evt, "event_type", "unknown_spool") == "spool_removed"
             is_inserted = False
             matched_detail_key = ""
-            for slot_pid, slot in active_slots:
-                rfid_match = bool(slot.rfid_uid and evt.rfid_uid == slot.rfid_uid)
-                no_rfid_match = (
-                    (not slot.rfid_uid)
-                    and (not evt.rfid_uid)
-                    and (evt_pid == slot_pid or slot_pid == "default" or evt_pid == "default")
-                    and ((evt.material or "") == (slot.material or ""))
-                    and ((evt.color_hex or "") == (slot.color_hex or ""))
-                    and ((evt.vendor or "") == (slot.vendor or ""))
-                )
-                if rfid_match or no_rfid_match:
-                    is_inserted = True
-                    safe_slot_pid = re.sub(r"[^A-Za-z0-9_-]", "_", slot_pid)
-                    matched_detail_key = f"{safe_slot_pid}_ams_{int(slot.ams_id or 0)}:{slot.slot}"
-                    break
+            if not is_removed_evt:
+                for slot_pid, slot in active_slots:
+                    rfid_match = bool(slot.rfid_uid and evt.rfid_uid == slot.rfid_uid)
+                    no_rfid_match = (
+                        (not slot.rfid_uid)
+                        and (not evt.rfid_uid)
+                        and (evt_pid == slot_pid or slot_pid == "default" or evt_pid == "default")
+                        and ((evt.material or "") == (slot.material or ""))
+                        and ((evt.color_hex or "") == (slot.color_hex or ""))
+                        and ((evt.vendor or "") == (slot.vendor or ""))
+                    )
+                    if rfid_match or no_rfid_match:
+                        is_inserted = True
+                        safe_slot_pid = re.sub(r"[^A-Za-z0-9_-]", "_", slot_pid)
+                        matched_detail_key = f"{safe_slot_pid}_ams_{int(slot.ams_id or 0)}:{slot.slot}"
+                        break
 
             raw_serial = "" if evt_pid == "default" else str(evt_pid).strip()
             friendly_name = (
@@ -1573,7 +1611,7 @@ class BambuService:
             )
 
             resolved = cls.resolve_tray_display_fields(
-                matched_item_name="",
+                matched_item_name=str(meta.get("item_name") or "") if is_removed_evt else "",
                 tray_info_idx=str(meta.get("tray_info_idx") or ""),
                 material_label=evt.material_label or "",
                 material=evt.material or "",
@@ -1583,7 +1621,7 @@ class BambuService:
             )
             manual_capture_url = (
                 ""
-                if evt.rfid_uid
+                if (evt.rfid_uid or is_removed_evt)
                 else cls.build_manual_capture_url(
                     tray_info_idx=str(meta.get("tray_info_idx") or ""),
                     material=evt.material or "",
@@ -1597,6 +1635,10 @@ class BambuService:
             rows.append(
                 {
                     "event": evt,
+                    "event_type": getattr(evt, "event_type", "unknown_spool"),
+                    "matched_item_id": evt.matched_item_id,
+                    "suggested_location_id": meta.get("suggested_location_id"),
+                    "default_storage_location_id": meta.get("default_storage_location_id"),
                     "printer_id": evt_pid,
                     "printer_label": printer_label,
                     "printer_title": printer_title,

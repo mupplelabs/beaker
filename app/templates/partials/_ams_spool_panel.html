@@ -512,7 +512,45 @@
                   </td>
                   <td>
                     <div class="ams-queue-actions-row">
-                      {% if evt.rfid_uid %}
+                      {% if row.event_type == 'spool_removed' %}
+                      <form
+                        hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/relocate?source=inventory"
+                        hx-target="#capture-ams-panel"
+                        hx-swap="outerHTML"
+                        hx-disabled-elt="find button[type='submit']"
+                        @submit="activeDetailSlot = null"
+                        style="display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;"
+                      >
+                        <select
+                          name="storage_location_id"
+                          required
+                          style="max-inline-size: 170px; font-size: 0.78rem;"
+                          data-testid="ams-queue-relocate-select-{{ evt.id }}"
+                        >
+                          <option value="">Lagerort wählen…</option>
+                          {% for loc in (ams_storage_locations or []) %}
+                            <option
+                              value="{{ loc.id }}"
+                              {% if row.suggested_location_id and (row.suggested_location_id | int) == (loc.id | int) %}selected{% endif %}
+                            >
+                              {{ loc.name }}
+                            </option>
+                          {% endfor %}
+                        </select>
+                        <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.74rem; color: var(--text-secondary); white-space: nowrap;" title="Als Standard-Lagerort für diese Spule merken">
+                          <input type="checkbox" name="save_as_default" value="true" {% if not row.default_storage_location_id %}checked{% endif %} />
+                          Standard
+                        </label>
+                        <button
+                          type="submit"
+                          class="btn btn-primary ams-queue-import-btn"
+                          data-testid="ams-queue-relocate-btn-{{ evt.id }}"
+                          @click.stop="activeDetailSlot = null"
+                        >
+                          Einlagern
+                        </button>
+                      </form>
+                      {% elif evt.rfid_uid %}
                       <form
                         hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/create?source=inventory"
                         hx-target="#capture-ams-panel"

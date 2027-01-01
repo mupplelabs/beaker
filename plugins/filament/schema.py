@@ -41,6 +41,7 @@ class FilamentAttributes(BaseModel):
     ean: str | None = None
     rfid_uid: str | None = None
     catalog_id: str | None = None
+    default_storage_location_id: int | None = None
     finish: str | None = None
     pattern: str | None = None
     translucent: bool | None = None

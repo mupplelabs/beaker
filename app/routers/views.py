@@ -1662,6 +1662,9 @@ async def inventory_master_view(
         ams_queue_rows=ams_queue_rows,
         ams_pending_events=ams_pending_events,
         ams_filament_spools=ams_filament_spools,
+        ams_storage_locations=await AmsSyncService.list_relocate_locations(session)
+        if bambu_ams_enabled
+        else [],
         item_ratings_map=item_ratings_map,
     )
     if is_htmx_swap:

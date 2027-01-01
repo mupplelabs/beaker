@@ -602,6 +602,9 @@ async def _capture_ams_context(
         ams_queue_rows=ams_queue_rows,
         ams_pending_events=pending_events,
         ams_filament_spools=await AmsSyncService.list_filament_spools(session),
+        ams_storage_locations=await AmsSyncService.list_relocate_locations(session)
+        if bambu_ams_enabled
+        else [],
         ams_saved=saved,
         ams_error=error,
         is_htmx_oob=True,
@@ -709,7 +712,7 @@ async def create_spool_from_ams_queue(
     entry = await session.get(AmsEventQueue, event_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="AMS queue event not found")
-    if not entry.rfid_uid:
+    if not entry.rfid_uid and entry.event_type != "spool_removed":
         meta = entry.metadata_json or {}
         capture_url = BambuService.build_manual_capture_url(
             tray_info_idx=str(meta.get("tray_info_idx") or ""),
@@ -763,7 +766,7 @@ async def link_spool_to_ams_queue(
     entry = await session.get(AmsEventQueue, event_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="AMS queue event not found")
-    if not entry.rfid_uid:
+    if not entry.rfid_uid and entry.event_type != "spool_removed":
         meta = entry.metadata_json or {}
         capture_url = BambuService.build_manual_capture_url(
             tray_info_idx=str(meta.get("tray_info_idx") or ""),
@@ -811,7 +814,7 @@ async def ignore_ams_queue_event(
     entry = await session.get(AmsEventQueue, event_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="AMS queue event not found")
-    if not entry.rfid_uid:
+    if not entry.rfid_uid and entry.event_type != "spool_removed":
         meta = entry.metadata_json or {}
         capture_url = BambuService.build_manual_capture_url(
             tray_info_idx=str(meta.get("tray_info_idx") or ""),
@@ -835,6 +838,41 @@ async def ignore_ams_queue_event(
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return JSONResponse(content={"ok": True})
+
+
+@router.post("/admin/integrations/bambu/queue/{event_id}/relocate")
+async def relocate_ams_queue_spool(
+    event_id: int,
+    request: Request,
+    source: str = Query(default=""),
+    storage_location_id: int = Form(...),
+    save_as_default: bool = Form(default=False),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("hardware:configure", "item:create", "stock:adjust")
+    ),
+) -> Response:
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    try:
+        item = await AmsSyncService.relocate_removed_spool(
+            session,
+            event_id=event_id,
+            storage_location_id=storage_location_id,
+            user_id=current_user.id,
+            save_as_default=bool(save_as_default),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if _wants_html(request):
+        if _wants_capture_ams_panel(request, source):
+            ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
+            resp = templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
+            resp.headers["HX-Trigger"] = "beakerItemUpdated"
+            return resp
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": True, "item_id": item.id})
 
 
 @router.post("/admin/integrations/bambu/slots/{slot_index}/link")
@@ -1036,6 +1074,13 @@ async def create_spool_from_ams_slot(
             printer_id=resolved_pid,
             slot_index=slot_index,
             item_id=int(item.id),  # type: ignore[arg-type]
+            ams_id=int(ams_id or 0),
+            signature=AmsSyncService.build_slot_signature(
+                rfid_uid=slot_obj.rfid_uid if slot_obj else None,
+                material=slot_obj.material if slot_obj else None,
+                color_hex=slot_obj.color_hex if slot_obj else None,
+                vendor=(vendor or "").strip() or (slot_obj.vendor if slot_obj else None),
+            ),
             user_id=current_user.id,
         )
         await BambuService.mark_slot_matched_in_snapshot(

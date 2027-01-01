@@ -323,6 +323,7 @@ async def capture_filament_spool(
     translucent: str = Form(default=""),
     glow: str = Form(default=""),
     storage_location_id: str = Form(default=""),
+    default_storage_location_id: str = Form(default=""),
     ams_printer_id: str = Form(default=""),
     ams_slot_index: str = Form(default=""),
     ams_ams_id: str = Form(default="0"),
@@ -360,6 +361,11 @@ async def capture_filament_spool(
         "ean": re.sub(r"\D", "", ean) or None,
         "rfid_uid": re.sub(r"[^0-9A-Fa-f]", "", rfid_uid).upper() or None,
         "catalog_id": clean_catalog_id or None,
+        "default_storage_location_id": (
+            int(default_storage_location_id.strip())
+            if default_storage_location_id.strip().isdigit()
+            else None
+        ),
         "finish": finish.strip() or None,
         "pattern": pattern.strip() or None,
         "translucent": _opt_bool(translucent),
@@ -501,6 +507,7 @@ async def capture_literature_book(
     category_id: str = Form(default=""),
     category_slug: str = Form(default=""),
     storage_location_id: str = Form(default=""),
+    default_storage_location_id: str = Form(default=""),
     initial_quantity: float = Form(default=1.0),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),

@@ -7,7 +7,7 @@ import re
 import time
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -413,7 +413,7 @@ class AmsSyncService:
                 )
                 await session.delete(ams_stock)
 
-        for key in ("ams_slot", "ams_printer_id", "ams_location_id", "ams_prev_location_id"):
+        for key in ("ams_slot", "ams_id", "ams_printer_id", "ams_location_id", "ams_prev_location_id"):
             attrs.pop(key, None)
         item.attributes = attrs
         item.updated_at = utcnow()
@@ -422,19 +422,62 @@ class AmsSyncService:
 
     # ------------------------------------------------------------------ Manual Slot Mappings
     @staticmethod
-    async def get_slot_mappings(session: AsyncSession) -> dict[str, int]:
+    def build_slot_signature(
+        *,
+        rfid_uid: str | None = None,
+        material: str | None = None,
+        color_hex: str | None = None,
+        vendor: str | None = None,
+    ) -> str:
+        uid = _clean_uid(rfid_uid)
+        mat = normalize_material(material) or str(material or "").strip().upper()
+        hx = normalize_hex(color_hex) or ""
+        vnd = str(vendor or "").strip().lower()
+        return f"0|{uid}|{mat}|{hx}|{vnd}"
+
+    @staticmethod
+    def _slot_mapping_keys(
+        printer_id: str,
+        slot_index: int,
+        ams_id: int = 0,
+    ) -> tuple[str, list[str]]:
+        pid = printer_id or "default"
+        ams_i = int(ams_id or 0)
+        slot_i = int(slot_index)
+        primary = f"{pid}:{ams_i}:{slot_i}"
+        candidates = [primary]
+        if ams_i == 0:
+            candidates.append(f"{pid}:{slot_i}")
+        if pid != "default":
+            candidates.append(f"default:{ams_i}:{slot_i}")
+            if ams_i == 0:
+                candidates.append(f"default:{slot_i}")
+        return primary, candidates
+
+    @staticmethod
+    async def get_slot_mappings(session: AsyncSession) -> dict[str, dict[str, Any]]:
         rows = await SettingsService.get_all_db_rows(session)
         if "bambu.slot_mappings" not in rows:
             return {}
         raw = rows["bambu.slot_mappings"].value_json
         if not isinstance(raw, dict):
             return {}
-        out: dict[str, int] = {}
+        out: dict[str, dict[str, Any]] = {}
         for k, v in raw.items():
-            try:
-                out[str(k)] = int(v)
-            except (TypeError, ValueError):
-                continue
+            if isinstance(v, dict):
+                try:
+                    item_id = int(v.get("item_id"))  # type: ignore[arg-type]
+                except (TypeError, ValueError):
+                    continue
+                out[str(k)] = {
+                    "item_id": item_id,
+                    "signature": str(v.get("signature") or ""),
+                }
+            else:
+                try:
+                    out[str(k)] = {"item_id": int(v), "signature": ""}
+                except (TypeError, ValueError):
+                    continue
         return out
 
     @classmethod
@@ -445,29 +488,88 @@ class AmsSyncService:
         printer_id: str,
         slot_index: int,
         item_id: int,
+        ams_id: int = 0,
+        signature: str | None = None,
         user_id: int | None = None,
-    ) -> dict[str, int]:
+    ) -> dict[str, dict[str, Any]]:
         mappings = await cls.get_slot_mappings(session)
-        key = f"{printer_id or 'default'}:{int(slot_index)}"
-        mappings[key] = int(item_id)
+        primary, _ = cls._slot_mapping_keys(printer_id, slot_index, ams_id)
+        if int(ams_id or 0) == 0:
+            mappings.pop(f"{printer_id or 'default'}:{int(slot_index)}", None)
+        mappings[primary] = {
+            "item_id": int(item_id),
+            "signature": str(signature or ""),
+        }
         await SettingsService.update_many(session, {"bambu.slot_mappings": mappings}, user_id=user_id)
         return mappings
 
     @classmethod
-    def resolve_mapped_item_id(
+    async def clear_slot_mapping(
         cls,
-        mappings: dict[str, int],
+        session: AsyncSession,
         *,
         printer_id: str,
         slot_index: int,
+        ams_id: int = 0,
+        user_id: int | None = None,
+    ) -> bool:
+        mappings = await cls.get_slot_mappings(session)
+        primary, _ = cls._slot_mapping_keys(printer_id, slot_index, ams_id)
+        removed = mappings.pop(primary, None) is not None
+        if int(ams_id or 0) == 0:
+            if mappings.pop(f"{printer_id or 'default'}:{int(slot_index)}", None) is not None:
+                removed = True
+        if removed:
+            await SettingsService.update_many(
+                session, {"bambu.slot_mappings": mappings}, user_id=user_id
+            )
+        return removed
+
+    @classmethod
+    def resolve_mapped_item_id(
+        cls,
+        mappings: dict[str, Any],
+        *,
+        printer_id: str,
+        slot_index: int,
+        ams_id: int = 0,
+        rfid_uid: str | None = None,
+        slot_signature: str | None = None,
+        prev_signature: str | None = None,
     ) -> int | None:
-        key = f"{printer_id or 'default'}:{int(slot_index)}"
-        if key in mappings:
-            return mappings[key]
-        fallback_key = f"default:{int(slot_index)}"
-        if fallback_key in mappings:
-            return mappings[fallback_key]
-        return None
+        if _clean_uid(rfid_uid):
+            return None
+        _, candidates = cls._slot_mapping_keys(printer_id, slot_index, ams_id)
+        entry: Any = None
+        for key in candidates:
+            if key in mappings:
+                entry = mappings[key]
+                break
+        if entry is None:
+            return None
+        if isinstance(entry, dict):
+            try:
+                item_id = int(entry.get("item_id"))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return None
+            stored_sig = str(entry.get("signature") or "")
+        else:
+            try:
+                item_id = int(entry)
+            except (TypeError, ValueError):
+                return None
+            stored_sig = ""
+
+        if stored_sig and slot_signature is not None and stored_sig != slot_signature:
+            return None
+        if (
+            not stored_sig
+            and prev_signature is not None
+            and slot_signature is not None
+            and prev_signature != slot_signature
+        ):
+            return None
+        return item_id
 
     # ------------------------------------------------------------------ Unknown Spool Queue / Auto-Create
     @classmethod
@@ -971,6 +1073,7 @@ class AmsSyncService:
         entry.status = "processed"
         entry.matched_item_id = item.id
         session.add(entry)
+        await cls.resolve_pending_removed_events(session, item_id=int(item.id))  # type: ignore[arg-type]
         # Also mark any duplicate pending queue entries for the same RFID or slot as processed
         pending_dupes = (
             await session.execute(
@@ -993,8 +1096,16 @@ class AmsSyncService:
             printer_id=printer_id,
             slot_index=slot_idx,
             item_id=int(item.id),  # type: ignore[arg-type]
+            ams_id=int(meta.get("ams_id", 0) or 0),
+            signature=cls.build_slot_signature(
+                rfid_uid=entry.rfid_uid,
+                material=entry.material,
+                color_hex=entry.color_hex,
+                vendor=eff_vendor,
+            ),
             user_id=user_id,
         )
+        await cls.resolve_pending_removed_events(session, item_id=int(item.id))  # type: ignore[arg-type]
         await BambuService.mark_slot_matched_in_snapshot(
             session,
             slot_index=slot_idx,
@@ -1059,13 +1170,22 @@ class AmsSyncService:
         entry.status = "processed"
         entry.matched_item_id = item.id
         session.add(entry)
+        await cls.resolve_pending_removed_events(session, item_id=int(item.id))  # type: ignore[arg-type]
         await cls.set_slot_mapping(
             session,
             printer_id=printer_id,
             slot_index=slot_idx,
             item_id=int(item.id),  # type: ignore[arg-type]
+            ams_id=int(meta.get("ams_id", 0) or 0),
+            signature=cls.build_slot_signature(
+                rfid_uid=entry.rfid_uid,
+                material=entry.material,
+                color_hex=entry.color_hex,
+                vendor=entry.vendor,
+            ),
             user_id=user_id,
         )
+        await cls.resolve_pending_removed_events(session, item_id=int(item.id))  # type: ignore[arg-type]
         await BambuService.mark_slot_matched_in_snapshot(
             session,
             slot_index=slot_idx,
@@ -1091,6 +1211,206 @@ class AmsSyncService:
         session.add(entry)
         await session.commit()
         return entry
+
+    @classmethod
+    async def handle_removed_spool(
+        cls,
+        session: AsyncSession,
+        *,
+        item: Item,
+        printer_id: str,
+        slot_index: int,
+        ams_id: int = 0,
+        prev_location_id: int | None = None,
+    ) -> AmsEventQueue:
+        assert item.id is not None
+        now = utcnow()
+        attrs = dict(item.attributes or {})
+        raw_default_loc = attrs.get("default_storage_location_id")
+        default_loc_id: int | None = None
+        if raw_default_loc is not None:
+            try:
+                default_loc_id = int(raw_default_loc)
+            except (TypeError, ValueError):
+                default_loc_id = None
+        suggested_loc_id = default_loc_id if default_loc_id is not None else prev_location_id
+        clean_uid = _clean_uid(attrs.get("rfid_uid")) or None
+
+        meta_payload: dict[str, Any] = {
+            "ams_id": int(ams_id or 0),
+            "item_name": item.name,
+            "item_code": item.code or f"ITM-{item.id}",
+            "suggested_location_id": suggested_loc_id,
+            "ams_prev_location_id": prev_location_id,
+            "default_storage_location_id": default_loc_id,
+        }
+
+        existing = (
+            await session.execute(
+                select(AmsEventQueue)
+                .where(
+                    AmsEventQueue.status == "pending",
+                    AmsEventQueue.event_type == "spool_removed",
+                    AmsEventQueue.matched_item_id == item.id,
+                )
+                .order_by(AmsEventQueue.id.asc())
+            )
+        ).scalars().first()
+        if existing is not None:
+            existing.last_printer_id = printer_id or "default"
+            existing.last_slot_index = int(slot_index)
+            existing.last_seen_at = now
+            existing.seen_count = int(existing.seen_count or 1) + 1
+            existing_meta = dict(existing.metadata_json or {})
+            existing_meta.update(meta_payload)
+            existing.metadata_json = existing_meta
+            session.add(existing)
+            await session.flush()
+            return existing
+
+        entry = AmsEventQueue(
+            printer_id=printer_id or "default",
+            slot_index=int(slot_index),
+            last_printer_id=printer_id or "default",
+            last_slot_index=int(slot_index),
+            rfid_uid=clean_uid,
+            material=_norm_opt(attrs.get("material"), upper=True),
+            material_label=_norm_opt(attrs.get("material_label") or attrs.get("sub_brand")),
+            color_hex=_norm_opt(attrs.get("color_hex"), upper=True),
+            color_name=_norm_opt(attrs.get("color_name")),
+            vendor=_norm_opt(attrs.get("brand")),
+            event_type="spool_removed",
+            status="pending",
+            matched_item_id=item.id,
+            seen_count=1,
+            first_seen_at=now,
+            last_seen_at=now,
+            created_at=now,
+            accumulated_consumed_g=0.0,
+            metadata_json=meta_payload,
+        )
+        session.add(entry)
+        await session.flush()
+        return entry
+
+    @staticmethod
+    async def resolve_pending_removed_events(
+        session: AsyncSession,
+        *,
+        item_id: int,
+    ) -> int:
+        pending = (
+            await session.execute(
+                select(AmsEventQueue).where(
+                    AmsEventQueue.status == "pending",
+                    AmsEventQueue.event_type == "spool_removed",
+                    AmsEventQueue.matched_item_id == int(item_id),
+                )
+            )
+        ).scalars().all()
+        for evt in pending:
+            evt.status = "processed"
+            session.add(evt)
+        return len(pending)
+
+    @staticmethod
+    async def list_relocate_locations(session: AsyncSession) -> list[StorageLocation]:
+        stmt = (
+            select(StorageLocation)
+            .where(
+                or_(
+                    StorageLocation.code.is_(None),
+                    ~StorageLocation.code.like("bambu-ams-%"),
+                )
+            )
+            .order_by(StorageLocation.name.asc())
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    @classmethod
+    async def relocate_removed_spool(
+        cls,
+        session: AsyncSession,
+        *,
+        event_id: int,
+        storage_location_id: int,
+        user_id: int,
+        save_as_default: bool = False,
+    ) -> Item:
+        entry = await session.get(AmsEventQueue, event_id)
+        if entry is None:
+            raise ValueError("AMS queue event not found")
+        if entry.event_type != "spool_removed" or not entry.matched_item_id:
+            raise ValueError("AMS queue event is not a removed spool")
+
+        item = await session.get(Item, entry.matched_item_id)
+        if item is None or item.deleted_at is not None:
+            raise ValueError("Filament item not found")
+
+        loc = await session.get(StorageLocation, int(storage_location_id))
+        if loc is None:
+            raise ValueError("Storage location not found")
+        assert loc.id is not None
+        assert item.id is not None
+
+        stocks = list(
+            (
+                await session.execute(
+                    select(ItemStock).where(ItemStock.item_id == item.id).order_by(ItemStock.id.asc())
+                )
+            ).scalars()
+        )
+        target_stock = next((s for s in stocks if s.storage_location_id == loc.id), None)
+        unassigned = float(item.unassigned_quantity or 0.0)
+
+        if target_stock is not None:
+            for s in stocks:
+                if s.id != target_stock.id:
+                    target_stock.quantity = float(target_stock.quantity or 0.0) + float(
+                        s.quantity or 0.0
+                    )
+                    await session.delete(s)
+            if unassigned > 0:
+                target_stock.quantity = float(target_stock.quantity or 0.0) + unassigned
+                item.unassigned_quantity = 0.0
+            target_stock.updated_at = utcnow()
+            session.add(target_stock)
+        elif stocks:
+            primary = stocks[0]
+            for s in stocks[1:]:
+                primary.quantity = float(primary.quantity or 0.0) + float(s.quantity or 0.0)
+                await session.delete(s)
+            if unassigned > 0:
+                primary.quantity = float(primary.quantity or 0.0) + unassigned
+                item.unassigned_quantity = 0.0
+            primary.storage_location_id = loc.id
+            primary.updated_at = utcnow()
+            session.add(primary)
+        else:
+            qty = unassigned if unassigned > 0 else float((item.attributes or {}).get("net_weight_g") or 0.0)
+            item.unassigned_quantity = 0.0
+            session.add(
+                ItemStock(
+                    item_id=item.id,
+                    storage_location_id=loc.id,
+                    quantity=qty,
+                )
+            )
+
+        if save_as_default:
+            attrs = dict(item.attributes or {})
+            attrs["default_storage_location_id"] = loc.id
+            item.attributes = attrs
+        item.updated_at = utcnow()
+        session.add(item)
+
+        entry.status = "processed"
+        meta = dict(entry.metadata_json or {})
+        meta["relocated_location_id"] = loc.id
+        entry.metadata_json = meta
+        session.add(entry)
+        await session.commit()
+        return item
 
     @classmethod
     async def link_slot_to_item(
@@ -1123,13 +1443,22 @@ class AmsSyncService:
         )
         from app.services.integrations.bambu_service import BambuService
 
+        item_attrs = item.attributes or {}
         await cls.set_slot_mapping(
             session,
             printer_id=printer_id or "default",
             slot_index=slot_index,
             item_id=int(item.id),  # type: ignore[arg-type]
+            ams_id=int(ams_id or 0),
+            signature=cls.build_slot_signature(
+                rfid_uid=clean_uid or item_attrs.get("rfid_uid"),
+                material=item_attrs.get("material"),
+                color_hex=item_attrs.get("color_hex"),
+                vendor=item_attrs.get("brand"),
+            ),
             user_id=user_id,
         )
+        await cls.resolve_pending_removed_events(session, item_id=int(item.id))  # type: ignore[arg-type]
         await BambuService.mark_slot_matched_in_snapshot(
             session,
             slot_index=slot_index,

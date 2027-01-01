@@ -3611,3 +3611,335 @@ async def test_manual_capture_save_links_ams_slot_and_processes_queue(
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_spool_swap_mapped_3rd_party_to_unknown_rfid_queues_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Swapping a mapped 3rd-party spool for an unknown Bambu RFID spool must NOT keep the old mapping."""
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {
+                    "bambu.enabled": True,
+                    "bambu.host": "192.168.1.90",
+                    "bambu.serial": "00M09A3B0500378",
+                    "bambu.unknown_spool_mode": "review_queue",
+                },
+                user_id=1,
+            )
+            sunlu = await InventoryService.create_item(
+                session,
+                name="SUNLU Wood PLA",
+                user_id=1,
+                plugin_type="filament",
+                unit="g",
+                initial_quantity=510.0,
+                attributes={
+                    "material": "PLA",
+                    "brand": "Sunlu",
+                    "color_name": "Oak",
+                    "color_hex": "#A67B5B",
+                    "net_weight_g": 510.0,
+                },
+            )
+            await AmsSyncService.link_slot_to_item(
+                session,
+                printer_id="00M09A3B0500378",
+                slot_index=3,
+                ams_id=0,
+                item_id=int(sunlu.id),  # type: ignore[arg-type]
+                user_id=1,
+            )
+
+            # 1) Initial poll with Sunlu Wood PLA in slot 3 (id="2")
+            payload_sunlu = {
+                "print": {
+                    "gcode_state": "FINISH",
+                    "serial": "00M09A3B0500378",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "2",
+                                        "tag_uid": "0000000000000000",
+                                        "tray_info_idx": "GFL99",
+                                        "tray_type": "PLA",
+                                        "tray_color": "A67B5BFF",
+                                        "remain": -1,
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            snap1 = await BambuService.process_event(session, payload_sunlu, debounce_seconds=0.0)
+            slot3_1 = next(s for s in snap1.slots if s.slot == 3)
+            assert slot3_1.matched_item_id == sunlu.id
+
+            # 2) Swap slot 3 to unknown Bambu Lab PLA Basic Black with RFID
+            payload_bambu_black = {
+                "print": {
+                    "gcode_state": "FINISH",
+                    "serial": "00M09A3B0500378",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "2",
+                                        "tag_uid": "AABBCCDD00001122",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "PLA Basic",
+                                        "tray_color": "000000FF",
+                                        "remain": 100,
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            snap2 = await BambuService.process_event(session, payload_bambu_black, debounce_seconds=0.0)
+            slot3_2 = next(s for s in snap2.slots if s.slot == 3)
+            assert slot3_2.matched_item_id is None
+            assert slot3_2.rfid_uid == "AABBCCDD00001122"
+
+            pending = await AmsSyncService.list_pending_events(session)
+            unknown_evts = [e for e in pending if e.event_type == "unknown_spool"]
+            removed_evts = [e for e in pending if e.event_type == "spool_removed"]
+            assert len(unknown_evts) == 1
+            assert unknown_evts[0].rfid_uid == "AABBCCDD00001122"
+            assert len(removed_evts) == 1
+            assert removed_evts[0].matched_item_id == sunlu.id
+
+            # Stale slot mapping was cleared
+            mappings = await AmsSyncService.get_slot_mappings(session)
+            assert "00M09A3B0500378:0:3" not in mappings
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_spool_swap_3rd_party_to_3rd_party_and_ams_id_scoping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Swapping a 3rd-party spool for another 3rd-party spool invalidates mapping; ams_id scopes slots."""
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {
+                    "bambu.enabled": True,
+                    "bambu.host": "192.168.1.90",
+                    "bambu.serial": "00M09A3B0500378",
+                    "bambu.unknown_spool_mode": "review_queue",
+                },
+                user_id=1,
+            )
+            sunlu = await InventoryService.create_item(
+                session,
+                name="SUNLU Wood PLA",
+                user_id=1,
+                plugin_type="filament",
+                unit="g",
+                initial_quantity=500.0,
+                attributes={"material": "PLA", "brand": "Sunlu", "color_hex": "#A67B5B", "net_weight_g": 500.0},
+            )
+            esun = await InventoryService.create_item(
+                session,
+                name="eSUN PETG Red",
+                user_id=1,
+                plugin_type="filament",
+                unit="g",
+                initial_quantity=700.0,
+                attributes={"material": "PETG", "brand": "eSUN", "color_hex": "#FF0000", "net_weight_g": 700.0},
+            )
+            await AmsSyncService.link_slot_to_item(
+                session,
+                printer_id="00M09A3B0500378",
+                slot_index=3,
+                ams_id=0,
+                item_id=int(sunlu.id),  # type: ignore[arg-type]
+                user_id=1,
+            )
+            await AmsSyncService.link_slot_to_item(
+                session,
+                printer_id="00M09A3B0500378",
+                slot_index=3,
+                ams_id=1,
+                item_id=int(esun.id),  # type: ignore[arg-type]
+                user_id=1,
+            )
+
+            # Poll 1: AMS-A slot 3 has Sunlu, AMS-B slot 3 has eSUN
+            payload1 = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "00M09A3B0500378",
+                    "ams": {
+                        "ams": [
+                            {"id": "0", "tray": [{"id": "2", "tag_uid": "", "tray_type": "PLA", "tray_color": "A67B5BFF", "remain": -1}]},
+                            {"id": "1", "tray": [{"id": "2", "tag_uid": "", "tray_type": "PETG", "tray_color": "FF0000FF", "remain": -1}]},
+                        ]
+                    },
+                }
+            }
+            snap1 = await BambuService.process_event(session, payload1, debounce_seconds=0.0)
+            a3 = next(s for s in snap1.slots if s.ams_id == 0 and s.slot == 3)
+            b3 = next(s for s in snap1.slots if s.ams_id == 1 and s.slot == 3)
+            assert a3.matched_item_id == sunlu.id
+            assert b3.matched_item_id == esun.id
+
+            # Poll 2: AMS-A slot 3 swapped to another 3rd-party spool (Blue ASA)
+            payload2 = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "00M09A3B0500378",
+                    "ams": {
+                        "ams": [
+                            {"id": "0", "tray": [{"id": "2", "tag_uid": "", "tray_type": "ASA", "tray_color": "0000FFFF", "remain": -1}]},
+                            {"id": "1", "tray": [{"id": "2", "tag_uid": "", "tray_type": "PETG", "tray_color": "FF0000FF", "remain": -1}]},
+                        ]
+                    },
+                }
+            }
+            snap2 = await BambuService.process_event(session, payload2, debounce_seconds=0.0)
+            a3_2 = next(s for s in snap2.slots if s.ams_id == 0 and s.slot == 3)
+            b3_2 = next(s for s in snap2.slots if s.ams_id == 1 and s.slot == 3)
+            assert a3_2.matched_item_id is None
+            assert b3_2.matched_item_id == esun.id
+
+            pending = await AmsSyncService.list_pending_events(session)
+            assert any(e.event_type == "unknown_spool" and e.material == "ASA" for e in pending)
+            assert any(e.event_type == "spool_removed" and e.matched_item_id == sunlu.id for e in pending)
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_removed_spool_relocate_and_default_location_suggestion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Removed spool suggests default_storage_location_id in Queue and relocates stock via /relocate."""
+    from app.models import ItemStock, StorageLocation
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {
+                    "bambu.enabled": True,
+                    "bambu.host": "192.168.1.90",
+                    "bambu.serial": "00M09A3B0500378",
+                    "bambu.unknown_spool_mode": "review_queue",
+                },
+                user_id=1,
+            )
+            shelf = StorageLocation(name="Drybox A", code="DRY-A")
+            cabinet = StorageLocation(name="Shelf B", code="SHF-B")
+            session.add(shelf)
+            session.add(cabinet)
+            await session.flush()
+
+            sunlu = await InventoryService.create_item(
+                session,
+                name="SUNLU Wood PLA",
+                user_id=1,
+                plugin_type="filament",
+                unit="g",
+                storage_location_id=shelf.id,
+                initial_quantity=510.0,
+                attributes={
+                    "material": "PLA",
+                    "brand": "Sunlu",
+                    "color_hex": "#A67B5B",
+                    "net_weight_g": 510.0,
+                    "default_storage_location_id": cabinet.id,
+                },
+            )
+            await AmsSyncService.link_slot_to_item(
+                session,
+                printer_id="00M09A3B0500378",
+                slot_index=3,
+                ams_id=0,
+                item_id=int(sunlu.id),  # type: ignore[arg-type]
+                user_id=1,
+            )
+            # Poll 1: in slot 3
+            await BambuService.process_event(
+                session,
+                {
+                    "print": {
+                        "gcode_state": "IDLE",
+                        "serial": "00M09A3B0500378",
+                        "ams": {"ams": [{"id": "0", "tray": [{"id": "2", "tag_uid": "", "tray_type": "PLA", "tray_color": "A67B5BFF", "remain": -1}]}]},
+                    }
+                },
+                debounce_seconds=0.0,
+            )
+            # Poll 2: slot 3 empty -> spool removed
+            await BambuService.process_event(
+                session,
+                {
+                    "print": {
+                        "gcode_state": "IDLE",
+                        "serial": "00M09A3B0500378",
+                        "ams": {"ams": [{"id": "0", "tray": [{"id": "2", "remain": -1}]}]},
+                    }
+                },
+                debounce_seconds=0.0,
+            )
+            removed = [
+                e
+                for e in await AmsSyncService.list_pending_events(session)
+                if e.event_type == "spool_removed"
+            ]
+            assert len(removed) == 1
+            evt_id = int(removed[0].id)  # type: ignore[arg-type]
+            assert (removed[0].metadata_json or {}).get("suggested_location_id") == cabinet.id
+            cabinet_id = int(cabinet.id)  # type: ignore[arg-type]
+            sunlu_id = int(sunlu.id)  # type: ignore[arg-type]
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_resp = await client.get("/inventory?domain=filament")
+            assert inv_resp.status_code == 200
+            assert f'data-testid="ams-queue-relocate-select-{evt_id}"' in inv_resp.text
+
+            reloc_resp = await client.post(
+                f"/admin/integrations/bambu/queue/{evt_id}/relocate?source=inventory",
+                data={"storage_location_id": str(cabinet_id), "save_as_default": "true"},
+                headers={"HX-Request": "true", "HX-Target": "capture-ams-panel"},
+            )
+            assert reloc_resp.status_code == 200
+
+        async with factory() as session:
+            evt_after = await session.get(AmsEventQueue, evt_id)
+            assert evt_after is not None
+            assert evt_after.status == "processed"
+            stocks = (
+                await session.execute(select(ItemStock).where(ItemStock.item_id == sunlu_id))
+            ).scalars().all()
+            assert len(stocks) == 1
+            assert stocks[0].storage_location_id == cabinet_id
+            assert stocks[0].quantity == 510.0
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
