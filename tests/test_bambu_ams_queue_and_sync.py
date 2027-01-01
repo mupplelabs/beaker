@@ -3943,3 +3943,126 @@ async def test_bambu_removed_spool_relocate_and_default_location_suggestion(
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_default_storage_location_global_fallback_and_item_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Global bambu.default_storage_location_id is configurable and used as fallback; per-spool default is editable."""
+    from app.models import StorageLocation
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {
+                    "bambu.enabled": True,
+                    "bambu.host": "192.168.1.90",
+                    "bambu.serial": "00M09A3B0500378",
+                    "bambu.unknown_spool_mode": "auto_create",
+                },
+                user_id=1,
+            )
+            global_loc = StorageLocation(name="Global Spool Rack", code="GLB-RACK")
+            custom_loc = StorageLocation(name="Custom Drybox", code="CST-DRY")
+            session.add(global_loc)
+            session.add(custom_loc)
+            await session.flush()
+            global_loc_id = int(global_loc.id)  # type: ignore[arg-type]
+            custom_loc_id = int(custom_loc.id)  # type: ignore[arg-type]
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1) Save global default storage location in Bambu polling settings
+            save_cfg = await client.post(
+                "/admin/settings/bambu/polling",
+                data={
+                    "poll_interval_seconds": "60",
+                    "unknown_spool_mode": "auto_create",
+                    "default_storage_location_id": str(global_loc_id),
+                },
+                follow_redirects=False,
+            )
+            assert save_cfg.status_code == 303
+
+        async with factory() as session:
+            cfg = await SettingsService.get_effective_bambu_config(session)
+            assert cfg.default_storage_location_id == global_loc_id
+
+            # 2) Auto-create spool in AMS slot 1 (no prev location, no per-spool default)
+            snap1 = await BambuService.process_event(
+                session,
+                {
+                    "print": {
+                        "gcode_state": "IDLE",
+                        "serial": "00M09A3B0500378",
+                        "ams": {
+                            "ams": [
+                                {
+                                    "id": "0",
+                                    "tray": [
+                                        {
+                                            "id": "0",
+                                            "tag_uid": "AAAABBBBCCCC1111",
+                                            "tray_type": "PLA",
+                                            "tray_color": "000000FF",
+                                            "remain": 100,
+                                        }
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                },
+                debounce_seconds=0.0,
+            )
+            s1 = next(s for s in snap1.slots if s.slot == 1)
+            assert s1.matched_item_id is not None
+            spool_id = int(s1.matched_item_id)
+
+            # 3) Remove spool -> should suggest global_loc_id
+            await BambuService.process_event(
+                session,
+                {
+                    "print": {
+                        "gcode_state": "IDLE",
+                        "serial": "00M09A3B0500378",
+                        "ams": {"ams": [{"id": "0", "tray": [{"id": "0", "remain": -1}]}]},
+                    }
+                },
+                debounce_seconds=0.0,
+            )
+            removed = [
+                e
+                for e in await AmsSyncService.list_pending_events(session)
+                if e.event_type == "spool_removed" and e.matched_item_id == spool_id
+            ]
+            assert len(removed) == 1
+            assert (removed[0].metadata_json or {}).get("suggested_location_id") == global_loc_id
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 4) Edit spool in item detail form to set per-spool default_storage_location_id
+            edit_page = await client.get(f"/items/{spool_id}?edit=1")
+            assert edit_page.status_code == 200
+            assert 'name="attr_default_storage_location_id"' in edit_page.text
+
+            upd_resp = await client.post(
+                f"/items/{spool_id}/update",
+                data={
+                    "name": "Bambu PLA Black",
+                    "attr_default_storage_location_id": str(custom_loc_id),
+                },
+                follow_redirects=False,
+            )
+            assert upd_resp.status_code == 303
+
+        async with factory() as session:
+            spool_after = await session.get(Item, spool_id)
+            assert spool_after is not None
+            assert (spool_after.attributes or {}).get("default_storage_location_id") == custom_loc_id
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()

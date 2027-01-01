@@ -215,6 +215,7 @@ async def save_bambu_polling_settings(
     request: Request,
     poll_interval_seconds: str = Form(default="60"),
     unknown_spool_mode: str = Form(default="review_queue"),
+    default_storage_location_id: str = Form(default=""),
     ftps_gcode_tracking_enabled: bool = Form(default=False),
     deduct_on_failed: bool = Form(default=False),
     ftps_include_rfid_spools: bool = Form(default=False),
@@ -226,6 +227,7 @@ async def save_bambu_polling_settings(
             session,
             poll_interval_seconds=poll_interval_seconds,
             unknown_spool_mode=unknown_spool_mode,
+            default_storage_location_id=default_storage_location_id,
             user_id=current_user.id,
         )
         await SettingsService.update_many(

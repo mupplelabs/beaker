@@ -166,6 +166,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "bambu.access_code",
         "bambu.tls",
         "bambu.unknown_spool_mode",
+        "bambu.default_storage_location_id",
         "bambu.poll_interval_seconds",
         "bambu.legacy_migrated",
         "bambu.slot_mappings",
@@ -395,6 +396,7 @@ class EffectiveBambuConfig:
     ftps_port: int = 990
     deduct_on_failed: bool = True
     ftps_include_rfid_spools: bool = False
+    default_storage_location_id: int | None = None
 
     @property
     def is_configured(self) -> bool:
@@ -1817,6 +1819,7 @@ class SettingsService:
         *,
         poll_interval_seconds: int | str | None = None,
         unknown_spool_mode: str | None = None,
+        default_storage_location_id: int | str | None = None,
         user_id: int | None = None,
     ) -> int:
         updates: dict[str, Any] = {}
@@ -1828,6 +1831,11 @@ class SettingsService:
                 "auto_create"
                 if str(unknown_spool_mode).strip().lower() == "auto_create"
                 else "review_queue"
+            )
+        if default_storage_location_id is not None:
+            raw_loc = str(default_storage_location_id).strip()
+            updates["bambu.default_storage_location_id"] = (
+                int(raw_loc) if raw_loc.isdigit() and int(raw_loc) > 0 else None
             )
         if updates:
             await cls.update_many(session, updates, user_id=user_id)
@@ -1884,6 +1892,14 @@ class SettingsService:
             else False,
             False,
         )
+        default_storage_location_id: int | None = None
+        if "bambu.default_storage_location_id" in rows:
+            raw_def_loc = rows["bambu.default_storage_location_id"].value_json
+            try:
+                if raw_def_loc is not None and int(raw_def_loc) > 0:
+                    default_storage_location_id = int(raw_def_loc)
+            except (TypeError, ValueError):
+                default_storage_location_id = None
 
         enabled_printers = [p for p in printers if p.enabled]
         active_printers = [
@@ -1916,6 +1932,7 @@ class SettingsService:
                 ftps_port=ftps_port,
                 deduct_on_failed=deduct_on_failed,
                 ftps_include_rfid_spools=ftps_include_rfid_spools,
+                default_storage_location_id=default_storage_location_id,
             )
 
         raw_en = (
@@ -1958,6 +1975,7 @@ class SettingsService:
             ftps_port=ftps_port,
             deduct_on_failed=deduct_on_failed,
             ftps_include_rfid_spools=ftps_include_rfid_spools,
+            default_storage_location_id=default_storage_location_id,
         )
 
     @classmethod

@@ -1,9 +1,9 @@
 {# Domain-specific capture flows without LLM tokens: Filament (#28) & Literature (#30).
 Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_loc #}
 
-{% macro loc_select(field_id) %}
+{% macro loc_select(field_id, field_name="storage_location_id") %}
 {% set lp_id = field_id %}
-{% set lp_name = "storage_location_id" %}
+{% set lp_name = field_name %}
 {% set lp_locations = eff_locs %}
 {% set lp_all_locations = eff_locs %}
 {% set lp_crumbs = eff_crumbs %}
@@ -205,6 +205,10 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
       <div class="field-group">
         <label for="filament-location">{{ t("capture.target_bin_label") }}</label>
         {{ loc_select("filament-location") }}
+      </div>
+      <div class="field-group">
+        <label for="filament-default-location">Standard-Lagerort (bei AMS-Entnahme)</label>
+        {{ loc_select("filament-default-location", "default_storage_location_id") }}
       </div>
 
       <details class="capture-domain-details">

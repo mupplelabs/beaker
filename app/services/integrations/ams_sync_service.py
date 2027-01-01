@@ -1234,6 +1234,9 @@ class AmsSyncService:
             except (TypeError, ValueError):
                 default_loc_id = None
         suggested_loc_id = default_loc_id if default_loc_id is not None else prev_location_id
+        if suggested_loc_id is None:
+            bambu_cfg = await SettingsService.get_effective_bambu_config(session)
+            suggested_loc_id = bambu_cfg.default_storage_location_id
         clean_uid = _clean_uid(attrs.get("rfid_uid")) or None
 
         meta_payload: dict[str, Any] = {

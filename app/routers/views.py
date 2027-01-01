@@ -4423,6 +4423,8 @@ async def update_item_form(
                 from app.services.literature_service import normalize_literature_tags
 
                 attrs[sub_key] = normalize_literature_tags(val)
+            elif eff_domain == "filament" and sub_key == "default_storage_location_id":
+                attrs[sub_key] = int(val) if (val.isdigit() and int(val) > 0) else None
             elif eff_domain == "filament" and sub_key in ("diameter_mm", "tare_weight_g", "gross_weight_g", "net_weight_g") and val:
                 try:
                     attrs[sub_key] = float(val.replace(",", "."))
@@ -5374,6 +5376,7 @@ async def _admin_context(
         bambu_ams_snapshot=bambu_ams_snapshot,
         ams_pending_events=ams_pending_events,
         ams_filament_spools=ams_filament_spools,
+        ams_storage_locations=await AmsSyncService.list_relocate_locations(session),
         ha_cfg=ha_cfg,
         notifications_cfg=notifications_cfg,
         assistant_cfg=assistant_cfg,

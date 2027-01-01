@@ -51,6 +51,24 @@
   </div>
 {% endif %}
 
+{% if item.plugin_type == "filament" %}
+  {% set _ = _rendered_edit_keys.append("default_storage_location_id") %}
+  {% set _cur_def_loc = attrs.get("default_storage_location_id") %}
+  <div class="field-group">
+    <label for="detail-edit-default-loc-{{ item.id }}">Standard-Lagerort (bei AMS-Entnahme)</label>
+    <select id="detail-edit-default-loc-{{ item.id }}" name="attr_default_storage_location_id">
+      <option value="">Kein Standard-Lagerort</option>
+      {% for loc in (locations or []) %}
+        {% if not (loc.code and loc.code.startswith("bambu-ams-")) %}
+          <option value="{{ loc.id }}" {% if _cur_def_loc and (_cur_def_loc | int) == (loc.id | int) %}selected{% endif %}>
+            {{ loc.name }}
+          </option>
+        {% endif %}
+      {% endfor %}
+    </select>
+  </div>
+{% endif %}
+
 {% for _k, _v in attrs.items() %}
   {% if _k not in _rendered_edit_keys and _v is not none %}
     {% from "partials/_attr_input.html" import render_attr_input with context %}

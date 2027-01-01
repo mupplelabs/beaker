@@ -224,6 +224,23 @@
 
     <div class="settings-row">
       <div class="settings-row-info">
+        <label for="bambu-default-storage-location" class="settings-row-title">Default Removal Storage Location</label>
+        <p class="settings-row-desc">Global fallback location suggested in the AMS queue when a spool has no per-spool default or previous location.</p>
+      </div>
+      <div class="settings-row-control">
+        <select id="bambu-default-storage-location" name="default_storage_location_id" style="max-inline-size: 260px;">
+          <option value="">None (ask every time)</option>
+          {% for loc in (ams_storage_locations or []) %}
+            <option value="{{ loc.id }}" {% if bambu_cfg.default_storage_location_id and (bambu_cfg.default_storage_location_id | int) == (loc.id | int) %}selected{% endif %}>
+              {{ loc.name }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row-info">
         <label for="bambu-ftps-gcode-tracking" class="settings-row-title">FTPS .gcode.3mf Consumption Tracking</label>
         <p class="settings-row-desc">Automatically fetch sliced .gcode.3mf files via FTPS (port 990) on print start to track exact filament usage for non-RFID spools.</p>
       </div>
